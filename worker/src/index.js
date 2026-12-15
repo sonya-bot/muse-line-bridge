@@ -301,6 +301,7 @@ const res = await fetch(
 `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
 {
 method: "POST",
+signal: AbortSignal.timeout(20000),
 headers: {
 "content-type": "application/json",
 "x-goog-api-key": env.GEMINI_API_KEY,
