@@ -1,0 +1,12 @@
+{
+  "description": "LINE公式アカウントとMuseを中継するCloudflare Worker（依存パッケージなし）",
+  "name": "muse-line-bridge-worker",
+  "private": true,
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "test": "node --test \"tests/*.test.js\""
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

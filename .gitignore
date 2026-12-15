@@ -1,0 +1,15 @@
+# 秘密情報（絶対にコミットしない）
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+*.secret
+secrets/
+
+# Wrangler / Node
+.wrangler/
+node_modules/
+
+# ローカル状態・ログ
+*.log
+hook-state.json

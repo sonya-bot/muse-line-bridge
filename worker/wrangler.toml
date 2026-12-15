@@ -1,0 +1,25 @@
+# muse-line-bridge Worker 設定
+# database_id などプレースホルダは実環境の値に置き換えること。
+# 秘密情報はこのファイルに書かず、`wrangler secret put` で登録する（SETUP.md 参照）。
+
+name = "muse-line-bridge"
+main = "src/index.js"
+compatibility_date = "2026-12-15" # デプロイ時点の推奨値に合わせる
+
+[vars]
+# Phase 2 は muse_only（全件 Muse へ転送）。Phase 3 で gemini に切り替える。
+ROUTING_MODE = "muse_only"
+# LINE専用Geminiのモデル名。公式ドキュメントで確認して設定する。
+GEMINI_MODEL = "gemini-flash-latest"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "muse-line-bridge" # 作成した D1 データベース名
+database_id = "YOUR_D1_DATABASE_ID" # `wrangler d1 create` の出力値
+
+# Secrets（wrangler secret put で登録する。ここには書かない）:
+# LINE_CHANNEL_SECRET LINEチャネルシークレット（Webhook署名検証用）
+# LINE_CHANNEL_ACCESS_TOKEN LINEチャネルアクセストークン（送信API用）
+# ALLOWED_LINE_USER_ID 許可する自分のLINEユーザーID
+# MUSE_API_SECRET Muse <-> Workers 間の Bearer 認証用シークレット
+# GEMINI_API_KEY LINE専用Gemini APIキー（Phase 3 以降）
