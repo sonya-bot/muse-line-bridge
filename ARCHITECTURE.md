@@ -37,7 +37,7 @@ flowchart TD
 
 - ユーザーからのメッセージ受信、AIからの回答表示
 - Museからの自発的な通知
-- 将来的な画像・音声・ファイルの送受信（Phase 6）
+- 将来的な画像・音声・ファイルの送受信（将来対応）
 
 ### Cloudflare Workers（`worker/src/index.js`）
 
@@ -79,8 +79,8 @@ Hookスクリプトには秘密情報を渡せないため、pendingは無認証
 
 | モード | 動作 | フェーズ |
 |---|---|---|
-| `muse_only`（既定） | 全メッセージをMuseへ転送 | Phase 2 |
-| `gemini` | Gemini ①が振り分け、directは即返信 | Phase 3 |
+| `muse_only`（既定） | 全メッセージをMuseへ転送 | 動作確認・最小構成 |
+| `gemini` | Gemini ①が振り分け、directは即返信 | 通常運用 |
 
 `worker/wrangler.toml` の `ROUTING_MODE` で切り替える。
 
@@ -105,4 +105,4 @@ CANCELLED（将来の取消用に予約）
 - LINE会話履歴の正本はD1（`messages` テーブル）
 - 長期記憶の正本は既存のMEMORY.md等。LINE側へ全体を複製しない
 - LINE会話が自動で全て長期記憶に入る構成にはせず、既存の記憶管理方針を維持
-- Web版とLINE間の共有範囲は実環境で未確認（[STATUS.md](STATUS.md) 参照）
+- Web版とLINE間の履歴共有は、Museが自身のメモリへ書いた内容の範囲に限られる

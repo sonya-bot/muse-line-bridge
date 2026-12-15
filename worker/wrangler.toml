@@ -7,7 +7,7 @@ main = "src/index.js"
 compatibility_date = "2026-12-15" # デプロイ時点の推奨値に合わせる
 
 [vars]
-# Phase 2 は muse_only（全件 Muse へ転送）。Phase 3 で gemini に切り替える。
+# muse_only は全件 Muse へ転送。gemini は Gemini が振り分ける（通常運用）。
 ROUTING_MODE = "muse_only"
 # LINE専用Geminiのモデル名。公式ドキュメントで確認して設定する。
 GEMINI_MODEL = "gemini-flash-latest"
@@ -22,4 +22,4 @@ database_id = "YOUR_D1_DATABASE_ID" # `wrangler d1 create` の出力値
 # LINE_CHANNEL_ACCESS_TOKEN LINEチャネルアクセストークン（送信API用）
 # ALLOWED_LINE_USER_ID 許可する自分のLINEユーザーID
 # MUSE_API_SECRET Muse <-> Workers 間の Bearer 認証用シークレット
-# GEMINI_API_KEY LINE専用Gemini APIキー（Phase 3 以降）
+# GEMINI_API_KEY LINE専用Gemini APIキー（geminiモードで必要）

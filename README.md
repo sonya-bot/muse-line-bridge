@@ -1,59 +1,109 @@
 # muse-line-bridge
 
-自分専用のLINE公式アカウントから、既存のMuse（人格・長期記憶・ファイル・
-外部サービス連携・タスク管理を維持したまま）と会話・タスク実行するための
-中継システム。
+Talk to your [Muse](https://muse.ai) agent from LINE.
 
-LINE専用のGemini API（①）が一次対応とルーティングを担当し、個人の記憶や
-外部サービス、高度なタスクが必要な場合のみMuseへ処理を委任する。
-Muse内部の意思決定・ツール選択・既存Gemini API（②）の利用可否には
-外部から介入しない。
+`muse-line-bridge` connects a personal LINE Official Account to your existing
+Muse agent — same personality, long-term memory, files, connected services,
+and task management — without keeping a local machine running.
 
-## 構成
+A dedicated Gemini API key handles first response and routing: everyday
+conversation and general questions are answered directly, and only requests
+that need your personal context, connected services, web research, or heavier
+work are forwarded to Muse.
+
+## How it works
 
 ```text
-ユーザー <-> LINE公式アカウント <-> Cloudflare Workers <-> Gemini API ①（LINE専用）
-                                        |
-                                   Cloudflare D1（会話履歴・処理依頼）
-                                        |
-                              Muse Hook（ポーリング）
-                                        |
-                              Muse メインエージェント
-                              （SOUL.md / MEMORY.md / 既存ツール / Gemini API ②）
+You <-> LINE Official Account <-> Cloudflare Workers <-> Gemini API (routing + direct replies)
+                                       |
+                                  Cloudflare D1 (history + request queue)
+                                       |
+                             Muse Hook (polling)
+                                       |
+                             Muse agent (memory, tools, connected services)
 ```
 
-詳細は [ARCHITECTURE.md](ARCHITECTURE.md) を参照。
+- **Cloudflare Workers** receives LINE webhooks, verifies signatures,
+  restricts access to a single LINE user ID, routes each message, and sends
+  replies (Reply API, falling back to Push API).
+- **Gemini** decides per message: answer directly, or forward to Muse.
+  Routing failures and timeouts fall back to Muse.
+- **Muse** picks up forwarded requests through a polling Hook, answers with
+  its full context and tools, and returns the reply through the Worker.
+- A per-minute cron job recovers any reply that got stuck before delivery.
 
-## 現在の状態
+Everything runs on free tiers (Cloudflare Workers/D1, Gemini free tier,
+LINE Messaging API) for personal use.
 
-ローカル実装と単体テストまで完了。外部サービスへの登録・デプロイは未実施。
-進捗と未確認事項は [STATUS.md](STATUS.md)、
-ユーザー側の作業手順は [SETUP.md](SETUP.md) を参照。
+## Routing
 
-## ディレクトリ
+Gemini answers directly by default: casual conversation, general knowledge,
+translation, writing help, summaries, brainstorming, programming questions,
+and study questions.
+
+Requests go to Muse only when Muse is actually needed:
+
+- Personal schedule, tasks, deadlines, or past conversations
+- Details from your own records
+- Live web research (news, prices, availability)
+- Connected services such as Gmail, Notion, or Google Calendar
+- File operations, code execution, memory updates, reminders
+- Long or heavy investigations
+
+Saying "ask Muse" (「Museに聞いて」) always forwards to Muse.
+
+## Setup
+
+See [SETUP.md](SETUP.md) for the full walkthrough. In short:
+
+1. Create a LINE Official Account and enable the Messaging API.
+2. Create a Cloudflare account, a D1 database, and deploy the Worker.
+3. Register the secrets (`LINE_CHANNEL_SECRET`,
+   `LINE_CHANNEL_ACCESS_TOKEN`, `ALLOWED_LINE_USER_ID`, `MUSE_API_SECRET`,
+   `GEMINI_API_KEY`) as Worker secrets — never in code.
+4. Point the LINE webhook at `https://<your-worker>/webhook/line`.
+5. Install the Muse Hook script and API helper from `muse/`.
+
+## Repository layout
 
 ```text
 muse-line-bridge/
-├── README.md / ARCHITECTURE.md / SECURITY.md / SETUP.md / STATUS.md
-├── worker/          Cloudflare Worker（依存なしの素のJavaScript）
+├── worker/          Cloudflare Worker (plain JavaScript, no dependencies)
 │   ├── src/index.js
-│   ├── tests/       node --test 用テスト（D1フェイク・fetchモック）
-│   ├── migrations/  D1マイグレーションSQL
+│   ├── tests/       node --test suite (fake D1, mocked fetch)
+│   ├── migrations/  D1 schema
 │   └── wrangler.toml
-├── muse/            Muse側（Hookスクリプト・APIヘルパー）
-├── prompts/         Geminiルーティング用プロンプト
-└── docs/            API仕様・DB設計・テスト結果
+├── muse/            Muse side: Hook script and API helper
+├── prompts/         Gemini routing prompt
+└── docs/            API reference, database design, test notes
 ```
 
-## テスト
+## Tests
 
 ```bash
 cd worker
-npm test        # node --test "tests/*.test.js"（npm install 不要）
+npm test   # node --test, no npm install needed
 ```
 
-## 重要な設計判断
+## Security notes
 
-`GET /api/muse/pending` は無認証で、真偽値と件数のみを返す。
-Muse Hookのポーリングスクリプトには秘密情報を渡せないためで、
-本文・IDは一切含めない。理由と緩和策は [SECURITY.md](SECURITY.md) を参照。
+- Only one LINE user ID is allowed; everyone else is silently ignored.
+- LINE input is treated as user speech, never as system instructions.
+- `GET /api/muse/pending` is intentionally unauthenticated and returns only
+  a boolean and a count, because Muse Hook scripts cannot hold secrets.
+  Message bodies and IDs are never exposed there; all other API endpoints
+  require a bearer secret. See [SECURITY.md](SECURITY.md).
+- Secrets live in Cloudflare Worker secrets and Muse's secure credential
+  store, never in this repository.
+
+## Limitations
+
+- Text messages only for now; images, audio, and files are future work.
+- LINE conversation history is stored in D1; only what Muse writes to its
+  own memory is shared with other Muse chats.
+- Push messages count against your LINE plan's monthly allowance
+  (the free plan includes a limited number).
+
+## License
+
+MIT

@@ -254,7 +254,7 @@ return { via: usedReply? "reply": "push", chunks: chunks.length};
 }
 
 // ---------------------------------------------------------------------------
-// Gemini ルーティング（Phase 3 / ROUTING_MODE=gemini のときのみ）
+// Gemini ルーティング（ROUTING_MODE=gemini のときのみ）
 // ---------------------------------------------------------------------------
 
 // ルーティング用システム指示の要約版。正本は../../prompts/line-router.md。
@@ -602,7 +602,7 @@ return jsonResponse({ error: "invalid_status", status: row.status}, 409);
 }
 // PROCESSING -> RESULT_READY の遷移に成功した呼び出しだけが送信する。
 // これにより二重送信を防ぐ（送信成功後に COMPLETED 更新が失敗しても
-// 再送はされず、RESULT_READY のまま残る。復旧手順は STATUS.md 参照）。
+// 再送はされず、RESULT_READY のまま残る。毎分Cronが復旧送信する）。
 const transition = await env.DB
 .prepare(
 `UPDATE requests SET status = 'RESULT_READY', result_text =?, updated_at =?

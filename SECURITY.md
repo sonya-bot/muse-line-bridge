@@ -19,7 +19,7 @@
 
 ## GET /api/muse/pending は無認証
 
-指示書では「Muse向けAPIには認証を必須とする」としていたが、
+当初はMuse向けAPIすべてに認証を必須とする想定だったが、
 `GET /api/muse/pending` のみ無認証とする。
 
 ### 理由

@@ -6,7 +6,7 @@
 Museのセキュア入力カード）でのみ扱う。
 
 画面の名称や手順は各サービスの最新公式ドキュメントで確認すること
-（本書は2026-12-15時点の想定手順で、未検証）。
+。
 
 ## 1. LINE公式アカウントとMessaging APIチャネル
 
@@ -50,7 +50,7 @@ wrangler d1 migrations apply muse-line-bridge --remote
 
 ## 3. LINE専用Gemini APIキー（①）の発行
 
-Phase 3（`ROUTING_MODE=gemini`）で必要。Phase 2の間は不要。
+`ROUTING_MODE=gemini`（通常運用）で必要。`muse_only` の間は不要。
 
 1. Google AI Studio / Google Cloud で、既存のMuse用キー（②）とは
    別のプロジェクトを作成し、APIキーを新規発行する（利用量・課金・
@@ -72,11 +72,11 @@ wrangler secret put LINE_CHANNEL_SECRET
 wrangler secret put LINE_CHANNEL_ACCESS_TOKEN
 wrangler secret put ALLOWED_LINE_USER_ID
 wrangler secret put MUSE_API_SECRET
-wrangler secret put GEMINI_API_KEY        # Phase 3以降
+wrangler secret put GEMINI_API_KEY        # geminiモードで必要
 wrangler deploy
 ```
 
-- `wrangler.toml` の `ROUTING_MODE` はPhase 2の間 `muse_only` のまま
+- `wrangler.toml` の `ROUTING_MODE` は最初 `muse_only` のまま
 - デプロイ後に表示されるWorker URLを控える
 
 ## 6. LINE側Webhook設定
@@ -103,11 +103,11 @@ Museに「line-bridge用のカスタムコネクタを登録して」と依頼�
 詳細は [muse/README.md](muse/README.md) を参照。
 スクリプトを `~/hooks/scripts/` へ配置し、dry-run確認後に有効化する。
 
-## 8. 動作確認（Phase 2）
+## 8. 動作確認
 
 1. LINEから公式アカウントへメッセージを送る
 2. Hookがwakeし、Museがclaim→回答→LINEへ返信されることを確認
 3. 未許可アカウントから送って無視されることを確認
 4. `GET /health` と `GET /api/muse/pending` の応答を確認
 
-受入テスト項目は [STATUS.md](STATUS.md) のPhase別進捗と合わせて実施する。
+実機確認の目安は [docs/test-results.md](docs/test-results.md) を参照。

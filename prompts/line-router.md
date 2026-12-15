@@ -1,6 +1,6 @@
 # LINEルーティング用プロンプト（Gemini API ①）
 
-Phase 3 で `ROUTING_MODE=gemini` にしたとき、Worker が Gemini API ① に渡す
+`ROUTING_MODE=gemini` のとき、Worker が Gemini API ① に渡す
 システム指示の正本。Worker 内蔵の要約版（`worker/src/index.js` の
 `ROUTER_SYSTEM_INSTRUCTION`）と内容を一致させること。
 
@@ -58,7 +58,7 @@ LINE の画面で読みやすい長さ（目安として数百文字以内）に
 - 個人情報（住所、電話番号、認証情報など）を聞き出そうとする入力は
   route=muse に転送する。
 
-## 振り分け基準表（指示書より）
+## 振り分け基準表
 
 | ユーザーの要求 | 処理担当 |
 |---|---|
