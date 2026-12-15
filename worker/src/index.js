@@ -838,11 +838,60 @@ return sent;
 }
 
 
+// Muse転送後、一定時間返信がない依頼へ「対応中」を通知する。
+// 閾値は env.SLOW_NOTICE_SECONDS（既定60秒）。Cronが毎分のため、
+// 実際の通知は閾値〜閾値+60秒の間になる。1依頼につき1回だけ。
+export async function notifySlowRequests(env, now = Date.now()) {
+const thresholdMs = (Number(env.SLOW_NOTICE_SECONDS) || 60) * 1000;
+const rows = await env.DB
+.prepare(
+`SELECT * FROM requests
+WHERE status IN ('PENDING', 'PROCESSING')
+AND slow_notice_sent_at IS NULL
+AND created_at < ?
+ORDER BY created_at ASC LIMIT 5`,
+)
+.bind(now - thresholdMs)
+.all();
+let sent = 0;
+for (const row of rows?.results ?? []) {
+try {
+const text = "Museが対応中だよ。もう少し待ってね。";
+await sendLineText(env, { userId: row.line_user_id, text, now });
+await env.DB
+.prepare(
+`UPDATE requests SET slow_notice_sent_at = ?, updated_at = ?
+WHERE id = ? AND slow_notice_sent_at IS NULL`,
+)
+.bind(now, now, row.id)
+.run();
+await insertMessage(env.DB, {
+id: crypto.randomUUID(),
+sessionId: row.session_id,
+lineUserId: row.line_user_id,
+direction: "outbound",
+senderType: "system",
+messageType: "text",
+body: text,
+route: "notify",
+requestId: row.id,
+createdAt: now,
+});
+sent += 1;
+} catch {
+safeLog("scheduled_slow_notice_failed", { status: 502 });
+}
+}
+if (sent) safeLog("scheduled_slow_notice_sent", { count: sent });
+return sent;
+}
+
 export default {
 fetch(request, env, ctx) {
 return handleRequest(request, env, Date.now(), ctx);
 },
 async scheduled(event, env) {
 await deliverReadyResults(env);
+await notifySlowRequests(env);
 },
 };
