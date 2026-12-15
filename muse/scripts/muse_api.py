@@ -10,10 +10,9 @@ wake 後に起動したワーカーエージェントが、Worker の認証付�
   custom_connector_setup スキルの dynamic_credentials.py が提供する
   add_surrogate_to_request() でサロゲートを付け、登録済みホストへの
   承認済みリクエスト時にだけ実シークレットへ差し替えられる。
-- 現時点ではカスタムコネクタ未登録のため、このファイルはスケルトン。
-  登録手順は SETUP.md「Muse側カスタムコネクタ登録」を参照。
-  登録後は PROVIDER / WORKER_HOST を実値にし、_request() の
-  サロゲート付与を有効化すること。
+- 登録手順は SETUP.md「Muse側カスタムコネクタ登録」を参照。
+  登録後は PROVIDER を実値にし、WORKER_HOST を環境変数
+  LINE_BRIDGE_WORKER_HOST か直接編集で実ホストにすること。
 
 使い方（登録後）:
     python3 muse_api.py claim
@@ -25,12 +24,16 @@ wake 後に起動したワーカーエージェントが、Worker の認証付�
 
 import argparse
 import json
+import os
 import sys
 import urllib.request
 
-# 【要置換】カスタムコネクタ登録時に決めるプロバイダ名と Worker ホスト
+# カスタムコネクタ登録時に決めるプロバイダ名と Worker ホスト。
+# ホストは環境変数 LINE_BRIDGE_WORKER_HOST で上書きできる。
 PROVIDER = "custom.line-bridge"  # 例: provider="line-bridge" で登録した場合
-WORKER_HOST = "muse-line-bridge.REPLACE_ME.workers.dev"
+WORKER_HOST = os.environ.get(
+    "LINE_BRIDGE_WORKER_HOST", "muse-line-bridge.REPLACE_ME.workers.dev"
+)
 WORKER_BASE_URL = f"https://{WORKER_HOST}"
 
 
@@ -49,18 +52,14 @@ def _request(method, path, payload=None):
     # Cloudflare rejects the default Python-urllib User-Agent (error 1010).
     request.add_header("user-agent", "muse-line-bridge/1.0")
 
-    # --- カスタムコネクタ登録後に有効化する ---
-    # sys.path.insert(0, "/opt/muse/skills/custom-connector-setup/bin")
-    # from dynamic_credentials import add_surrogate_to_request, read_json_response
-    # add_surrogate_to_request(request, PROVIDER, allowed_hosts=[WORKER_HOST])
-    # with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as res:
-    #     return read_json_response(res)
-    # -----------------------------------------
+    # カスタムコネクタ経由で認証情報を注入する（実シークレットは
+    # 登録済みホストへの承認済みリクエスト時にだけ差し替えられる）。
+    sys.path.insert(0, "/opt/muse/skills/custom-connector-setup/bin")
+    from dynamic_credentials import add_surrogate_to_request, read_json_response
 
-    raise SystemExit(
-        "未接続: カスタムコネクタ登録後に _request() のサロゲート付与を"
-        "有効化してください。手順は SETUP.md を参照。"
-    )
+    add_surrogate_to_request(request, PROVIDER, allowed_hosts=[WORKER_HOST])
+    with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as res:
+        return read_json_response(res)
 
 
 def main():

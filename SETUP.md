@@ -1,12 +1,30 @@
-# セットアップ手順（ユーザー作業）
+# セットアップ手順
+
+## Museに任せる場合（推奨）
+
+自分のMuseに、このリポジトリのURLと一緒にこう依頼する。
+
+> このリポジトリ（muse-line-bridge）を使って、私専用のLINE公式アカウント
+> からあなたと会話できるように構築して。アカウント作成・認証・課金に
+> 関わる操作は事前に確認して。秘密情報はチャットに貼らせず、セキュアな
+> 登録経路を使って。
+
+Muse側で進められること：コードの配置、Cloudflare API経由のD1作成・
+マイグレーション・Workerデプロイ（編集権限APIトークンの登録が必要）、
+カスタムコネクタ登録、Hook登録、動作確認。
+
+本人がやること：LINE公式アカウント作成とMessaging API有効化、
+Cloudflareアカウント作成、Gemini APIキー発行、各シークレットの
+セキュア入力カード／管理画面への登録。
+
+## 手動で進める場合
 
 外部サービスへの登録・認証・課金に関わる作業はユーザーが行う。
 **秘密情報（シークレット、トークン、APIキー）をチャットに貼らないこと。**
 各サービスの管理画面と、後述の安全な登録経路（Cloudflare Secrets /
 Museのセキュア入力カード）でのみ扱う。
 
-画面の名称や手順は各サービスの最新公式ドキュメントで確認すること
-。
+画面の名称や手順は各サービスの最新公式ドキュメントで確認すること。
 
 ## 1. LINE公式アカウントとMessaging APIチャネル
 
@@ -76,7 +94,8 @@ wrangler secret put GEMINI_API_KEY        # geminiモードで必要
 wrangler deploy
 ```
 
-- `wrangler.toml` の `ROUTING_MODE` は最初 `muse_only` のまま
+- 最初は `wrangler.toml` の `ROUTING_MODE` を `muse_only` にして疎通確認し、
+  問題なければ `gemini` に切り替えて再デプロイする
 - デプロイ後に表示されるWorker URLを控える
 
 ## 6. LINE側Webhook設定
@@ -95,8 +114,8 @@ Museに「line-bridge用のカスタムコネクタを登録して」と依頼�
 - プロバイダ名: `line-bridge`（想定）
 - APIホスト: デプロイしたWorkerのホスト名
 - 認証方式: APIキー（Bearerヘッダ）
-- 登録後、`muse/scripts/muse_api.py` の `PROVIDER` / `WORKER_HOST` を
-  実値にし、サロゲート付与部分を有効化する（Museが実施）
+- 登録後、`muse/scripts/muse_api.py` の `PROVIDER` を実値にし、
+  Workerホストを環境変数 `LINE_BRIDGE_WORKER_HOST` か直接編集で設定する
 
 ### Hook登録
 
