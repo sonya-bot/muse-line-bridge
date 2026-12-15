@@ -138,6 +138,14 @@ export function wantsExplicitMuse(text) {
 return EXPLICIT_MUSE_PATTERNS.some((re) => re.test(String(text?? "")));
 }
 
+// 送信者が分かるよう末尾に (gemini) / (muse) を付ける。既に付いていれば重複させない。
+export function withSenderTag(text, sender) {
+const tag = `(${sender})`;
+const body = String(text ?? "").trimEnd();
+if (body.endsWith(tag)) return body;
+return `${body}\n\n${tag}`;
+}
+
 // ---------------------------------------------------------------------------
 // D1 アクセス（SQL はこのファイル内に集約する）
 // ---------------------------------------------------------------------------
@@ -318,7 +326,10 @@ responseSchema: ROUTER_RESPONSE_SCHEMA,
 );
 if (!res.ok) return fallback(`gemini_http_${res.status}`);
 data = await res.json();
-} catch {
+} catch (err) {
+if (err?.name === "TimeoutError" || err?.name === "AbortError") {
+return fallback("gemini_timeout");
+}
 return fallback("gemini_request_failed");
 }
 try {
@@ -425,11 +436,12 @@ decision = await routeWithGemini(env, { text, context});
 
 if (decision.route === "direct") {
 try {
+const taggedReply = withSenderTag(decision.reply, "gemini");
 await sendLineText(env, {
 userId,
 replyToken: event.replyToken,
 replyTokenExpiresAt: now + REPLY_TOKEN_TTL_MS,
-text: decision.reply,
+text: taggedReply,
 now,
 });
 await insertMessage(env.DB, {
@@ -439,7 +451,7 @@ lineUserId: userId,
 direction: "outbound",
 senderType: "gemini",
 messageType: "text",
-body: decision.reply,
+body: taggedReply,
 route: "direct",
 createdAt: now,
 });
@@ -448,6 +460,31 @@ continue;
 } catch {
 // 直接回答の送信に失敗したら Muse へフォールバックする。
 safeLog("webhook_direct_reply_failed_fallback", { route: "muse"});
+}
+}
+
+if (decision.reason === "gemini_timeout") {
+// Geminiがタイムアウトした旨を通知してからMuseへ回す。
+// Reply TokenはMuseの最終回答用に温存し、通知はPushで送る。
+try {
+await sendLineText(env, {
+userId,
+text: "Geminiがタイムアウトしたので、Museに回すね。",
+now,
+});
+await insertMessage(env.DB, {
+id: crypto.randomUUID(),
+sessionId,
+lineUserId: userId,
+direction: "outbound",
+senderType: "system",
+messageType: "text",
+body: "Geminiがタイムアウトしたので、Museに回すね。",
+route: "notify",
+createdAt: now,
+});
+} catch {
+safeLog("webhook_timeout_notice_failed", { status: 200});
 }
 }
 
@@ -584,8 +621,8 @@ created_at: m.created_at,
 async function handleResult(request, env, now) {
 const payload = await request.json().catch(() => null);
 const requestId = payload?.request_id;
-const text = payload?.text;
-if (!requestId || typeof text!== "string" ||!text.trim()) {
+const rawText = payload?.text;
+if (!requestId || typeof rawText!== "string" ||!rawText.trim()) {
 return jsonResponse({ error: "invalid_payload"}, 400);
 }
 const row = await env.DB
@@ -600,6 +637,7 @@ return jsonResponse({ ok: true, already_completed: true});
 if (row.status!== "PROCESSING") {
 return jsonResponse({ error: "invalid_status", status: row.status}, 409);
 }
+const text = withSenderTag(rawText, "muse");
 // PROCESSING -> RESULT_READY の遷移に成功した呼び出しだけが送信する。
 // これにより二重送信を防ぐ（送信成功後に COMPLETED 更新が失敗しても
 // 再送はされず、RESULT_READY のまま残る。毎分Cronが復旧送信する）。
@@ -679,11 +717,12 @@ if (!env.ALLOWED_LINE_USER_ID) {
 return jsonResponse({ error: "allowed_user_not_configured"}, 503);
 }
 try {
+const taggedText = withSenderTag(payload.text, "muse");
 const sent = await sendLineText(env, {
 userId: env.ALLOWED_LINE_USER_ID,
 replyToken: null,
 replyTokenExpiresAt: null,
-text: payload.text,
+text: taggedText,
 now,
 });
 await insertMessage(env.DB, {
@@ -693,7 +732,7 @@ lineUserId: env.ALLOWED_LINE_USER_ID,
 direction: "outbound",
 senderType: "muse",
 messageType: "text",
-body: payload.text,
+body: taggedText,
 route: "notify",
 createdAt: now,
 });
@@ -755,11 +794,12 @@ ORDER BY created_at ASC LIMIT 5`,
 let sent = 0;
 for (const row of rows?.results ?? []) {
 try {
+const taggedText = withSenderTag(row.result_text, "muse");
 await sendLineText(env, {
 userId: row.line_user_id,
 replyToken: row.reply_token,
 replyTokenExpiresAt: row.reply_token_expires_at,
-text: row.result_text,
+text: taggedText,
 now,
 });
 await env.DB
@@ -776,7 +816,7 @@ lineUserId: row.line_user_id,
 direction: "outbound",
 senderType: "muse",
 messageType: "text",
-body: row.result_text,
+body: taggedText,
 route: "muse",
 requestId: row.id,
 createdAt: now,
