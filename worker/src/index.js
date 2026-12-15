@@ -295,8 +295,17 @@ required: ["route"],
 export async function routeWithGemini(env, { text, context}) {
 const fallback = (reason) => ({ route: "muse", reason});
 if (!env.GEMINI_API_KEY) return fallback("gemini_not_configured");
-// モデル名は公式ドキュメントで確認すること。env で上書き可能。
-const model = env.GEMINI_MODEL || "gemini-flash-latest";
+// モデル名は公式ドキュメントで確認すること。
+// D1 config の gemini_model（ダッシュボードから変更可）が env より優先。
+let model = env.GEMINI_MODEL || "gemini-flash-latest";
+try {
+const row = await env.DB
+.prepare("SELECT value FROM config WHERE key = 'gemini_model'")
+.first();
+if (row?.value) model = row.value;
+} catch {
+// configテーブル未作成などの場合はenv値で続行する
+}
 const history = (context?? [])
 .map((m) => `${m.sender_type === "user"? "ユーザー": "AI"}: ${m.body?? ""}`)
 .join("\n");
