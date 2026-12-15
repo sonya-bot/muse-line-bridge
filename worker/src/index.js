@@ -304,6 +304,9 @@ const prompt = history
 ? `直近の会話:\n${history}\n\nユーザーの新しいメッセージ:\n${text}`
 : `ユーザーのメッセージ:\n${text}`;
 let data;
+// 503/429（モデル混雑・レート制限）は1秒待って1回だけ再試行する。
+// タイムアウトは再試行せずMuseへ回す（既に20秒待っているため）。
+for (let attempt = 0; attempt < 2; attempt++) {
 try {
 const res = await fetch(
 `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
@@ -324,13 +327,21 @@ responseSchema: ROUTER_RESPONSE_SCHEMA,
 }),
 },
 );
-if (!res.ok) return fallback(`gemini_http_${res.status}`);
+if (!res.ok) {
+if ((res.status === 503 || res.status === 429) && attempt === 0) {
+await new Promise((resolve) => setTimeout(resolve, 1000));
+continue;
+}
+return fallback(`gemini_http_${res.status}`);
+}
 data = await res.json();
+break;
 } catch (err) {
 if (err?.name === "TimeoutError" || err?.name === "AbortError") {
 return fallback("gemini_timeout");
 }
 return fallback("gemini_request_failed");
+}
 }
 try {
 const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
