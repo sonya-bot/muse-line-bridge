@@ -347,7 +347,7 @@ test("geminiモード: direct判定で即返信し、Muse依頼は作られな�
   assert.equal(env.DB.requests.length, 0);
   const reply = fetchCalls.find((c) => c.url.endsWith("/message/reply"));
   assert.ok(reply);
-  assert.equal(JSON.parse(reply.init.body).messages[0].text, "やあ！");
+  assert.equal(JSON.parse(reply.init.body).messages[0].text, "やあ！\n\n(gemini)");
   assert.equal(env.DB.messages.filter((m) => m.sender_type === "gemini").length, 1);
 });
 
@@ -478,7 +478,9 @@ test("result: Reply Token有効期限内はReply APIで送信しCOMPLETEDにな�
   );
   assert.equal(res.status, 200);
   assert.equal((await res.json()).via, "reply");
-  assert.ok(fetchCalls.some((c) => c.url.endsWith("/message/reply")));
+  const reply = fetchCalls.find((c) => c.url.endsWith("/message/reply"));
+  assert.ok(reply);
+  assert.equal(JSON.parse(reply.init.body).messages[0].text, "回答です\n\n(muse)");
   assert.equal(env.DB.requests[0].status, "COMPLETED");
 });
 
@@ -580,6 +582,7 @@ test("notify: 許可ユーザーへPush送信する", async () => {
   assert.equal(res.status, 200);
   const push = fetchCalls.find((c) => c.url.endsWith("/message/push"));
   assert.equal(JSON.parse(push.init.body).to, "Uallowed");
+  assert.equal(JSON.parse(push.init.body).messages[0].text, "リマインダー\n\n(muse)");
 });
 
 test("health: okを返す", async () => {
