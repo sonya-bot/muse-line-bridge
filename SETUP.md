@@ -11,10 +11,11 @@
 
 Muse側で進められること：コードの配置、Cloudflare API経由のD1作成・
 マイグレーション・Workerデプロイ（編集権限APIトークンの登録が必要）、
-カスタムコネクタ登録、Hook登録、動作確認。
+カスタムコネクタ登録、Hook登録、動作確認、状況ダッシュボードSpaceの作成
+（[docs/dashboard.md](docs/dashboard.md)）。
 
 本人がやること：LINE公式アカウント作成とMessaging API有効化、
-Cloudflareアカウント作成、Gemini APIキー発行、各シークレットの
+Cloudflareアカウント作成、振り分けLLMのAPIキー発行、各シークレットの
 セキュア入力カード／管理画面への登録。
 
 ## 手動で進める場合
@@ -66,15 +67,21 @@ wrangler d1 create muse-line-bridge
 wrangler d1 migrations apply muse-line-bridge --remote
 ```
 
-## 3. LINE専用Gemini APIキー（①）の発行
+## 3. 振り分けLLMのAPIキー発行
 
 `ROUTING_MODE=gemini`（通常運用）で必要。`muse_only` の間は不要。
+振り分けLLMは Gemini が既定で、Sarashina（SB Intuitions）にも切り替えられる。
+どちらか一方でも、両方登録してダッシュボードで切り替えてもよい。
 
 1. Google AI Studio / Google Cloud で、既存のMuse用キー（②）とは
    別のプロジェクトを作成し、APIキーを新規発行する（利用量・課金・
    レート制限を独立管理するため）
 2. データ利用条件と無料枠・料金を公式情報で確認する
 3. キーは手順5でCloudflare Secretsへ登録する。チャットには貼らない
+4. Sarashinaを使う場合は Sarashina APIキーを発行し、`SARASHINA_API_KEY`
+   として登録する。Sarashina APIは日本国外IPを弾く場合があるため、
+   `wrangler.toml` の `[placement]`（東京リージョン寄り）を有効にしたまま
+   デプロイすること
 
 ## 4. Muse↔Workers間シークレットの生成
 
@@ -91,11 +98,15 @@ wrangler secret put LINE_CHANNEL_ACCESS_TOKEN
 wrangler secret put ALLOWED_LINE_USER_ID
 wrangler secret put MUSE_API_SECRET
 wrangler secret put GEMINI_API_KEY        # geminiモードで必要
+wrangler secret put SARASHINA_API_KEY     # Sarashinaを使う場合のみ
 wrangler deploy
 ```
 
 - 最初は `wrangler.toml` の `ROUTING_MODE` を `muse_only` にして疎通確認し、
   問題なければ `gemini` に切り替えて再デプロイする
+- 振り分けLLMのプロバイダ・モデル・推論の長さは、デプロイ後もD1の
+  `config` テーブル（`llm_provider` / `llm_model` / `gemini_thinking_level`）
+  で切り替えられる。ダッシュボードから変更するのが簡単（手順9）
 - デプロイ後に表示されるWorker URLを控える
 
 ## 6. LINE側Webhook設定
@@ -130,3 +141,8 @@ Museに「line-bridge用のカスタムコネクタを登録して」と依頼�
 4. `GET /health` と `GET /api/muse/pending` の応答を確認
 
 実機確認の目安は [docs/test-results.md](docs/test-results.md) を参照。
+
+## 9. 状況ダッシュボード（任意）
+
+稼働状態・振り分け・LLM設定・LINE送信を Muse の Space で見られるように
+できる。作り方は [docs/dashboard.md](docs/dashboard.md) を参照。

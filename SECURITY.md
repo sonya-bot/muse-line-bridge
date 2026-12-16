@@ -7,9 +7,9 @@
 | LINEチャネルシークレット | Cloudflare Secrets | Webhook署名検証用。Muse側には持たせない |
 | LINEチャネルアクセストークン | Cloudflare Secrets | LINE送信API用 |
 | 許可LINEユーザーID | Cloudflare Secrets | 未設定時は503で全処理停止（安全側） |
-| LINE専用Gemini APIキー ① | Cloudflare Secrets | 既存キー②とは別発行・別プロジェクト推奨 |
+| 振り分けLLMのAPIキー（Gemini / Sarashina） | Cloudflare Secrets | Geminiは既存のMuse用キーとは別発行・別プロジェクト推奨 |
 | Muse↔Workers間シークレット | Cloudflare Secrets + Museカスタムコネクタ | Bearer認証用 |
-| 既存Gemini APIキー ② | 既存のMuse接続のまま | 外部へコピー・再発行しない |
+| Muse側の既存APIキー | 既存のMuse接続のまま | 外部へコピー・再発行しない |
 
 - 秘密情報をソースコード、会話履歴、ログ、Gitリポジトリに記録しない
 - `.gitignore` で `.dev.vars` / `.env` 等を除外済み
@@ -33,7 +33,7 @@ pendingに認証を必須にすると、Hookから新着確認ができず、
 
 - pendingが返すのは `has_pending`（真偽値）と `count`（件数）のみ。
 本文、処理依頼ID、ユーザーID、時刻は一切含めない
-- 本文取得・回答返却を行う claim / context / result / progress / notify は
+- 本文取得・回答返却を行う claim / context / result / progress / notify / gemini-test は
 すべてBearer認証必須（未設定時は503、誤りは401）
 - 漏れる情報は「未処理メッセージの有無と件数」とそのタイミングのみ。
 個人専用アカウントのため、第三者が知っても内容には到達できない
@@ -51,19 +51,26 @@ pendingに認証を必須にすると、Hookから新着確認ができず、
 ## プロンプトインジェクション対策
 
 - LINEからの入力を信頼済みのシステム命令として扱わない
-- Gemini ①のプロンプトに、内部指示の上書き要求へ従わない旨を明記
+- 振り分けLLMのプロンプトに、内部指示の上書き要求へ従わない旨を明記
 （`prompts/line-router.md`）
-- Gemini ①のルーティング判断はアクセス権限の付与や
+- 振り分けLLMのルーティング判断はアクセス権限の付与や
 外部操作の承認を意味しない
 - 外部サービスへの重大な変更・不可逆な操作は、
 既存のMuseの権限・確認方針に従う
 
 ## データの取り扱い
 
-- Gemini ①へ渡すのは直近のLINE会話履歴（最大10件）と新しいメッセージのみ。
+- 振り分けLLMへ渡すのは直近のLINE会話履歴（最大10件）と新しいメッセージのみ。
 MEMORY.md全体や個人情報は渡さない
-- Gemini APIのデータ利用条件は発行時に公式情報で確認すること（未確認）
+- 振り分けLLM各社のデータ利用条件は発行時に公式情報で確認すること（未確認）
 - 会話履歴（D1）の保存期間と削除方法は運用開始前に決める（未決定）。
 削除はD1の該当行削除で対応可能な設計
 - Reply TokenはD1に保存されるが、期限切れ後は無効になる。
 送信権限を持つのはWorkerのみ
+
+- 状況ダッシュボード（Muse Space、[docs/dashboard.md](docs/dashboard.md)）に
+WorkerのシークレットやAPIキーを書かない。認証付きAPIはカスタムコネクタ
+経由で呼び、会話本文を表示するSpaceは公開共有しない
+- LLMテスト（`POST /api/muse/gemini-test`）はBearer認証必須で、LINEには
+送信されない。ダッシュボードからは固定文でのみ呼ぶ想定で、任意の
+プロンプトを送れる口にしない

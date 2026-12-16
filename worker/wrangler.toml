@@ -7,10 +7,15 @@ main = "src/index.js"
 compatibility_date = "2026-12-15" # デプロイ時点の推奨値に合わせる
 
 [vars]
-# gemini: Geminiが振り分け（通常運用）。muse_only: 全件Claudeへ転送（動作確認用）
+# gemini: 振り分けLLMが判定（通常運用）。muse_only: 全件Claudeへ転送（動作確認用）
 ROUTING_MODE = "gemini"
+# 振り分けLLMの既定プロバイダ（gemini / sarashina）。
+# D1 config の llm_provider があればそちらが優先され、再デプロイなしで切り替わる。
+LLM_PROVIDER = "gemini"
 # LINE専用Geminiのモデル名。公式ドキュメントで確認して設定する。
 GEMINI_MODEL = "gemini-flash-latest"
+# Sarashinaのモデル名（使う場合）。
+SARASHINA_MODEL = "sarashina3.2-mini-thinking"
 
 [[d1_databases]]
 binding = "DB"
@@ -23,7 +28,13 @@ database_id = "YOUR_D1_DATABASE_ID" # `wrangler d1 create` の出力値
 # ALLOWED_LINE_USER_ID 許可する自分のLINEユーザーID
 # MUSE_API_SECRET Muse <-> Workers 間の Bearer 認証用シークレット
 # GEMINI_API_KEY LINE専用Gemini APIキー（geminiモードで必要）
+# SARASHINA_API_KEY Sarashina APIキー（Sarashinaを使う場合のみ）
 
 # 毎分Cron: RESULT_READYの復旧送信と、返信が遅い依頼への「対応中」通知
 [triggers]
 crons = ["* * * * *"]
+
+# Sarashina APIは日本国外IPを403で弾く場合があるため、東京リージョン寄りに配置する
+[placement]
+mode = "targeted"
+region = "aws:ap-northeast-1"

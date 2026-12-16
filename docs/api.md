@@ -82,6 +82,28 @@ Museの最終回答を返却し、LINEへ送信する。
 
 リクエスト: `{ "text": "リマインダー" }`
 
+## POST /api/muse/gemini-test
+
+振り分けLLMのテスト。LINEには送信されない。ダッシュボードの
+「LLMテスト」から固定文で呼ぶ想定（[dashboard.md](dashboard.md)）。
+
+リクエスト: `{ "text": "こんにちは" }`
+
+成功時:
+`{ "ok": true, "provider": "gemini" | "sarashina", "route": "direct" | "muse", "reply": "...", "reason": "...", "latency_ms": 1234 }`
+
+LLM障害時は `ok: false` で `error` に分類（例: `gemini_timeout`,
+`sarashina_http_503`, `sarashina_not_configured`）が入る。
+テストは60秒で打ち切り、サーキットブレーカー中でも実行される
+（回復確認のため）。
+
 ## GET /health
 
 `{ "ok": true }`
+
+## 備考
+
+- 返信末尾には送信者タグ `(gemini)` / `(sarashina)` / `(muse)` が
+  Worker側で自動付与される（既に付いていれば重複しない）
+- Muse転送から60秒経っても返信がなければ「対応中」通知を1回だけ送る
+  （毎分Cron確認のため実際は60〜120秒）

@@ -188,6 +188,8 @@ const NOW = 1_700_000_000_000;
 let env;
 let fetchCalls;
 let geminiResponder;
+let sarashinaResponder;
+let lineResponder;
 const realFetch = globalThis.fetch;
 
 function makeEnv(overrides = {}) {
@@ -206,11 +208,20 @@ beforeEach(() => {
   env = makeEnv();
   fetchCalls = [];
   geminiResponder = null;
+  sarashinaResponder = null;
+  lineResponder = null;
   globalThis.fetch = async (url, init = {}) => {
     fetchCalls.push({ url: String(url), init });
     if (String(url).includes("generativelanguage.googleapis.com")) {
       if (geminiResponder) return geminiResponder();
       return new Response("{}", { status: 500 });
+    }
+    if (String(url).includes("api.sarashina.ai")) {
+      if (sarashinaResponder) return sarashinaResponder();
+      return new Response("{}", { status: 500 });
+    }
+    if (String(url).includes("api.line.me") && lineResponder) {
+      return lineResponder(String(url), init);
     }
     return new Response("{}", { status: 200 });
   };
@@ -266,6 +277,14 @@ function museRequest(path, { method = "POST", body, auth = "test-muse-secret" } 
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+}
+
+function sarashinaJson(obj) {
+  return () =>
+    new Response(
+      JSON.stringify({ choices: [{ message: { content: JSON.stringify(obj) } }] }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
 }
 
 function geminiJson(obj) {
@@ -351,6 +370,22 @@ test("geminiモード: direct判定で即返信し、Muse依頼は作られな�
   assert.equal(env.DB.messages.filter((m) => m.sender_type === "gemini").length, 1);
 });
 
+test("sarashinaモード: direct判定で即返信し、履歴にもsarashinaとして残る", async () => {
+  env = makeEnv({
+    ROUTING_MODE: "gemini",
+    LLM_PROVIDER: "sarashina",
+    SARASHINA_API_KEY: "test-sarashina-key",
+  });
+  sarashinaResponder = sarashinaJson({ route: "direct", reply: "やあ！" });
+  const res = await postWebhook([lineEvent()]);
+  assert.equal(res.status, 200);
+  assert.equal(env.DB.requests.length, 0);
+  const reply = fetchCalls.find((c) => c.url.endsWith("/message/reply"));
+  assert.ok(reply);
+  assert.equal(JSON.parse(reply.init.body).messages[0].text, "やあ！\n\n(sarashina)");
+  assert.equal(env.DB.messages.filter((m) => m.sender_type === "sarashina").length, 1);
+});
+
 test("geminiモード: muse判定でPENDING登録される", async () => {
   env = makeEnv({ ROUTING_MODE: "gemini", GEMINI_API_KEY: "test-gemini-key" });
   geminiResponder = geminiJson({ route: "muse", reason: "個人の予定" });
@@ -374,16 +409,16 @@ test("geminiモード: 不正なスキーマ出力はmuseへフォールバッ�
   assert.equal(env.DB.requests.length, 1);
 });
 
-test("geminiモード: 明示的なMuse希望はGeminiを呼ばず転送する", async () => {
+test("geminiモード: 明示的なMuse希望も単語一致ではなくLLMが判定する", async () => {
   env = makeEnv({ ROUTING_MODE: "gemini", GEMINI_API_KEY: "test-gemini-key" });
-  geminiResponder = geminiJson({ route: "direct", reply: "直接答えます" });
+  geminiResponder = geminiJson({ route: "muse", reason: "Museへの依頼希望" });
   await postWebhook([
     lineEvent({ message: { id: "msg-9", type: "text", text: "Museに聞いて、明日の予定" } }),
   ]);
   assert.equal(env.DB.requests.length, 1);
   assert.equal(
     fetchCalls.filter((c) => c.url.includes("generativelanguage")).length,
-    0,
+    1,
   );
 });
 
@@ -481,6 +516,22 @@ test("result: Reply Token有効期限内はReply APIで送信しCOMPLETEDにな�
   const reply = fetchCalls.find((c) => c.url.endsWith("/message/reply"));
   assert.ok(reply);
   assert.equal(JSON.parse(reply.init.body).messages[0].text, "回答です\n\n(muse)");
+  assert.equal(env.DB.requests[0].status, "COMPLETED");
+});
+
+test("result: Reply Tokenが消費済みならPush APIへフォールバックする", async () => {
+  await postWebhook([lineEvent()]);
+  const req = await claimOne();
+  lineResponder = (url) =>
+    new Response("{}", { status: url.endsWith("/message/reply") ? 400 : 200 });
+  const res = await handleRequest(
+    museRequest("/api/muse/result", { body: { request_id: req.id, text: "回答です" } }),
+    env,
+    NOW + 30_000,
+  );
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).via, "push");
+  assert.ok(fetchCalls.some((c) => c.url.endsWith("/message/push")));
   assert.equal(env.DB.requests[0].status, "COMPLETED");
 });
 

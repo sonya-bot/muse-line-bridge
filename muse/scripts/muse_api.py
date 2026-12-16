@@ -2,7 +2,7 @@
 """muse-line-bridge: ワーカーエージェント用 認証付きAPIヘルパー（スケルトン）
 
 wake 後に起動したワーカーエージェントが、Worker の認証付きAPI
-（claim / context / result / progress / notify）を呼ぶためのヘルパー。
+（claim / context / result / progress / notify / gemini-test）を呼ぶためのヘルパー。
 
 認証情報の扱い（重要）:
 - MUSE_API_SECRET をこのファイルや環境変数、コマンド引数に直書きしない。
@@ -20,11 +20,13 @@ wake 後に起動したワーカーエージェントが、Worker の認証付�
     python3 muse_api.py result --request-id <id> --text "回答"
     python3 muse_api.py progress --request-id <id> --text "調査中"
     python3 muse_api.py notify --text "リマインダー"
+    python3 muse_api.py gemini-test --text "こんにちは"
 """
 
 import argparse
 import json
 import os
+import pathlib
 import sys
 import urllib.request
 
@@ -73,16 +75,28 @@ def main():
 
     p_result = sub.add_parser("result", help="Museの回答を返却する")
     p_result.add_argument("--request-id", required=True)
-    p_result.add_argument("--text", required=True)
+    p_result.add_argument("--text")
+    p_result.add_argument("--text-file", help="回答を書いたファイル（長文向け）")
 
     p_progress = sub.add_parser("progress", help="進捗を記録する（LINE送信なし）")
     p_progress.add_argument("--request-id", required=True)
     p_progress.add_argument("--text", required=True)
 
     p_notify = sub.add_parser("notify", help="LINEへ自発的に通知する")
-    p_notify.add_argument("--text", required=True)
+    p_notify.add_argument("--text")
+    p_notify.add_argument("--text-file")
+
+    p_test = sub.add_parser("gemini-test", help="振り分けLLMをテストする（LINE送信なし）")
+    p_test.add_argument("--text", default="こんにちは")
 
     args = parser.parse_args()
+
+    def text_of():
+        if getattr(args, "text_file", None):
+            return pathlib.Path(args.text_file).read_text(encoding="utf-8")
+        if args.text:
+            return args.text
+        parser.error("--text か --text-file が必要です")
 
     if args.command == "claim":
         result = _request("POST", "/api/muse/claim", {})
@@ -91,7 +105,7 @@ def main():
     elif args.command == "result":
         result = _request(
             "POST", "/api/muse/result",
-            {"request_id": args.request_id, "text": args.text},
+            {"request_id": args.request_id, "text": text_of()},
         )
     elif args.command == "progress":
         result = _request(
@@ -99,7 +113,9 @@ def main():
             {"request_id": args.request_id, "progress": args.text},
         )
     elif args.command == "notify":
-        result = _request("POST", "/api/muse/notify", {"text": args.text})
+        result = _request("POST", "/api/muse/notify", {"text": text_of()})
+    elif args.command == "gemini-test":
+        result = _request("POST", "/api/muse/gemini-test", {"text": args.text})
     else:
         parser.error("unknown command")
 

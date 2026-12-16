@@ -1,6 +1,6 @@
 # データベース設計（Cloudflare D1）
 
-マイグレーション: `worker/migrations/0001_init.sql`
+マイグレーション: `worker/migrations/0001_init.sql` 〜 `0004_sarashina_sender.sql`
 時刻はすべてUnix epochミリ秒（INTEGER）。
 
 ## messages（LINE会話履歴）
@@ -13,7 +13,7 @@
 | session_id | TEXT | 個人専用のためLINEユーザーID |
 | line_user_id | TEXT | 送受信相手 |
 | direction | TEXT | inbound / outbound |
-| sender_type | TEXT | user / gemini / muse / system |
+| sender_type | TEXT | user / gemini / sarashina / muse / system |
 | message_type | TEXT | 既定 text（将来 image/audio/file） |
 | body | TEXT | 本文 |
 | route | TEXT | direct / muse / notify |
@@ -41,8 +41,24 @@
 | locked_until | INTEGER | ロック期限。過ぎたら再claim可 |
 | error | TEXT | エラー分類のみ（本文・トークン禁止） |
 | created_at / updated_at | INTEGER | 作成・更新日時 |
+| slow_notice_sent_at | INTEGER | 「対応中」通知の送信日時 |
 
 インデックス: `(status, created_at)`（claimの順序取得用）
+
+## config（実行時設定）
+
+| カラム | 型 | 説明 |
+|---|---|---|
+| key | TEXT PK | 設定キー |
+| value | TEXT | 設定値 |
+
+主なキー: `llm_provider`（gemini / sarashina）、`llm_model`、
+`gemini_model`（旧キー）、`gemini_thinking_level`
+（minimal / low / medium / high）、
+`gemini_cooldown_until` / `sarashina_cooldown_until`
+（サーキットブレーカーの解除時刻）。
+Workerがメッセージごとに読むため、再デプロイなしで切り替わる。
+ダッシュボード（[dashboard.md](dashboard.md)）から変更する想定。
 
 ## 備考
 
