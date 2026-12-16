@@ -7,7 +7,7 @@
 > このリポジトリ（muse-line-bridge）を使って、私専用のLINE公式アカウント
 > からあなたと会話できるように構築して。アカウント作成・認証・課金に
 > 関わる操作は事前に確認して。秘密情報はチャットに貼らせず、セキュアな
-> 登録経路を使って。
+> 登録経路を使って。振り分けLLMは後から追加・切り替えできる形にして。
 
 Muse側で進められること：コードの配置、Cloudflare API経由のD1作成・
 マイグレーション・Workerデプロイ（編集権限APIトークンの登録が必要）、
@@ -70,8 +70,10 @@ wrangler d1 migrations apply muse-line-bridge --remote
 ## 3. 振り分けLLMのAPIキー発行
 
 `ROUTING_MODE=gemini`（通常運用）で必要。`muse_only` の間は不要。
-振り分けLLMは Gemini が既定で、Sarashina（SB Intuitions）にも切り替えられる。
-どちらか一方でも、両方登録してダッシュボードで切り替えてもよい。
+振り分けLLMは固定ではなく、組み込みプリセットの Gemini / Sarashina
+（SB Intuitions）のほか、任意のOpenAI互換APIを設定だけで追加できる。
+複数登録してダッシュボードでプロファイルを切り替える運用もできる。
+詳細は [docs/llm-providers.md](docs/llm-providers.md)。
 
 1. Google AI Studio / Google Cloud で、既存のMuse用キー（②）とは
    別のプロジェクトを作成し、APIキーを新規発行する（利用量・課金・
@@ -82,6 +84,11 @@ wrangler d1 migrations apply muse-line-bridge --remote
    として登録する。Sarashina APIは日本国外IPを弾く場合があるため、
    `wrangler.toml` の `[placement]`（東京リージョン寄り）を有効にしたまま
    デプロイすること
+5. 任意のOpenAI互換APIを使う場合は、そのAPIキーを好きな名前
+   （例: `MY_LLM_API_KEY`）でWorker Secretとして登録し、D1 `config` に
+   `llm_provider=openai_compatible`、`llm_base_url`、`llm_model`、
+   `llm_label`、`llm_api_key_secret`（Secret名）を設定する。
+   ダッシュボードのLLM設定からプロファイルとして追加してもよい
 
 ## 4. Muse↔Workers間シークレットの生成
 
@@ -99,14 +106,17 @@ wrangler secret put ALLOWED_LINE_USER_ID
 wrangler secret put MUSE_API_SECRET
 wrangler secret put GEMINI_API_KEY        # geminiモードで必要
 wrangler secret put SARASHINA_API_KEY     # Sarashinaを使う場合のみ
+wrangler secret put MY_LLM_API_KEY        # 任意のOpenAI互換LLMを使う場合のみ（名前は任意）
 wrangler deploy
 ```
 
 - 最初は `wrangler.toml` の `ROUTING_MODE` を `muse_only` にして疎通確認し、
   問題なければ `gemini` に切り替えて再デプロイする
 - 振り分けLLMのプロバイダ・モデル・推論の長さは、デプロイ後もD1の
-  `config` テーブル（`llm_provider` / `llm_model` / `gemini_thinking_level`）
-  で切り替えられる。ダッシュボードから変更するのが簡単（手順9）
+  `config` テーブル（`llm_provider` / `llm_model` / `llm_base_url` /
+  `llm_label` / `llm_api_key_secret` / `llm_thinking_level` 等）で
+  切り替えられる。ダッシュボードでプロファイルを保持して切り替えるのが
+  簡単（手順9、[docs/llm-providers.md](docs/llm-providers.md)）
 - デプロイ後に表示されるWorker URLを控える
 
 ## 6. LINE側Webhook設定
@@ -144,5 +154,5 @@ Museに「line-bridge用のカスタムコネクタを登録して」と依頼�
 
 ## 9. 状況ダッシュボード（任意）
 
-稼働状態・振り分け・LLM設定・LINE送信を Muse の Space で見られるように
+稼働状態・振り分け・LLMプロファイルの追加と切り替え・LINE送信を Muse の Space で見られるように
 できる。作り方は [docs/dashboard.md](docs/dashboard.md) を参照。

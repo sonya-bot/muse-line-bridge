@@ -12,7 +12,7 @@
 flowchart TD
     U[ユーザー] <-->|会話| L[LINE公式アカウント]
     L <-->|Messaging API| W[Cloudflare Workers]
-    W <-->|推論リクエスト| G1[振り分けLLM Gemini / Sarashina]
+    W <-->|推論リクエスト| G1[振り分けLLM（追加・切り替え可）]
     G1 --> R{Museへの処理依頼が必要か}
     R -->|不要| A[振り分けLLMによる直接回答]
     A --> W
@@ -43,18 +43,22 @@ flowchart TD
 
 - LINE Webhook受信・署名検証（HMAC-SHA256 / base64 / タイミングセーフ比較）
 - LINEユーザーIDによるアクセス制御（許可ID未設定時は503で安全側に倒す）
-- 振り分けLLM（Gemini / Sarashina）の呼び出しとStructured Outputのスキーマ検証
+- 振り分けLLMアダプタの呼び出しと応答スキーマ検証
 - 会話履歴の管理、Museへの処理依頼の登録・取得API提供
 - Museからの処理結果受信、LINEへの回答送信（Reply優先、期限切れはPush）
 - 重複処理防止、状態管理、長文分割
 - Workers自体はAIとしての意思決定を行わない
 
-### 振り分けLLM（Gemini / Sarashina）
+### 振り分けLLM（追加・切り替え可）
 
 - 一次対応とルーティング: `{route:"direct",reply}` か `{route:"muse",reason}`
 - 判断失敗・曖昧な場合はMuseへフォールバック
 - 明示的なMuse希望も含め、単語一致ではなくLLMが文脈で振り分けを判断する
-- 個人情報・長期記憶は渡さない（直近のLINE会話履歴のみ）
+- 渡すのは新しいメッセージと直近10件のLINE会話のみ。長期記憶全体は渡さないが、
+  直近会話に個人情報が含まれる場合があるため、利用条件の確認が必要
+- 組み込みはGemini / Sarashina。任意のOpenAI互換APIは設定だけで追加でき、
+  独自APIはアダプタ追加で対応する（[docs/llm-providers.md](docs/llm-providers.md)）
+- 有効なプロバイダ・モデル等はD1 `config` で切り替わり、再デプロイ不要
 - プロンプト正本は `prompts/line-router.md`
 
 ### Muse（既存メインエージェント）

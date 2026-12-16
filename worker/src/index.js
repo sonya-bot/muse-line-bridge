@@ -491,8 +491,12 @@ await env.DB
 }
 }
 
+function routerFallback(provider, reason, detail) {
+return { route: "muse", reason, provider, error: true, ...(detail ? { detail } : {}) };
+}
+
 function parseRouterDecision(raw, provider) {
-const fallback = (reason) => ({ route: "muse", reason, provider });
+const fallback = (reason) => routerFallback(provider, reason);
 try {
 const parsed = JSON.parse(raw);
 if (parsed.route === "direct" && typeof parsed.reply === "string" && parsed.reply.trim()) {
@@ -517,26 +521,47 @@ return history
 }
 
 // 設定（プロバイダ・モデル・推論の長さ・クールダウン）をconfigから読む。
+// 組み込みプロバイダは gemini / sarashina。任意のOpenAI互換APIは
+// provider=openai_compatible とし、llm_base_url / llm_model / llm_label と
+// Worker Secret ROUTER_LLM_API_KEY で追加できる（コード変更不要）。
+// 独自APIの場合は routeWithLLM の分岐へアダプタを追加する。
+function sanitizeLlmLabel(value, fallback) {
+const label = String(value ?? "").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-").slice(0, 32);
+return label || fallback;
+}
+
+function parseConfigBool(value, fallback) {
+if (value === undefined || value === null || value === "") return fallback;
+return ["1", "true", "yes", "on"].includes(String(value).trim().toLowerCase());
+}
+
 async function readLlmConfig(env, timeoutMs) {
 const cfg = {
-provider: env.LLM_PROVIDER || "gemini",
-model: null,
-thinkingLevel: env.GEMINI_THINKING_LEVEL || "low",
+provider: String(env.LLM_PROVIDER || "gemini").trim().toLowerCase(),
+model: env.LLM_MODEL || null,
+baseUrl: env.LLM_BASE_URL || null,
+label: env.LLM_LABEL || null,
+apiKeySecret: env.LLM_API_KEY_SECRET || "ROUTER_LLM_API_KEY",
+thinkingLevel: env.LLM_THINKING_LEVEL || env.GEMINI_THINKING_LEVEL || "low",
+jsonMode: parseConfigBool(env.LLM_JSON_MODE, null),
+sendReasoningEffort: parseConfigBool(env.LLM_SEND_REASONING_EFFORT, null),
 cooldown: false,
 };
 try {
-const rows = await env.DB
-.prepare(
-"SELECT key, value FROM config WHERE key IN " +
-"('llm_provider', 'llm_model', 'gemini_model', 'gemini_thinking_level', " +
-"'gemini_cooldown_until', 'sarashina_cooldown_until')",
-)
-.all();
+const rows = await env.DB.prepare("SELECT key, value FROM config").all();
 const map = {};
 for (const row of rows?.results ?? []) map[row.key] = row.value;
-if (map.llm_provider) cfg.provider = map.llm_provider;
-cfg.model = map.llm_model || (cfg.provider === "gemini" ? map.gemini_model : null);
-if (map.gemini_thinking_level) cfg.thinkingLevel = map.gemini_thinking_level;
+if (map.llm_provider) cfg.provider = String(map.llm_provider).trim().toLowerCase();
+cfg.model = map.llm_model || cfg.model || (cfg.provider === "gemini" ? map.gemini_model : null);
+if (map.llm_base_url) cfg.baseUrl = map.llm_base_url;
+if (map.llm_label) cfg.label = map.llm_label;
+if (map.llm_api_key_secret) cfg.apiKeySecret = map.llm_api_key_secret;
+cfg.thinkingLevel = map.llm_thinking_level || map.gemini_thinking_level || cfg.thinkingLevel;
+cfg.jsonMode = parseConfigBool(map.llm_json_mode, cfg.jsonMode);
+cfg.sendReasoningEffort = parseConfigBool(
+map.llm_send_reasoning_effort,
+cfg.sendReasoningEffort,
+);
 // テスト（timeoutMs明示）は回復確認のためスキップしない。
 const until = Number(map[`${cfg.provider}_cooldown_until`]);
 if (timeoutMs === 20000 && until > Date.now()) cfg.cooldown = true;
@@ -544,72 +569,131 @@ if (timeoutMs === 20000 && until > Date.now()) cfg.cooldown = true;
 // configテーブル未作成などの場合はenv値で続行する
 }
 if (!cfg.model) {
-cfg.model =
-cfg.provider === "sarashina"
-? env.SARASHINA_MODEL || "sarashina3.2-mini-thinking"
-: env.GEMINI_MODEL || "gemini-flash-latest";
+if (cfg.provider === "sarashina") cfg.model = env.SARASHINA_MODEL || "sarashina3.2-mini-thinking";
+else if (cfg.provider === "gemini") cfg.model = env.GEMINI_MODEL || "gemini-flash-latest";
 }
+cfg.label = sanitizeLlmLabel(cfg.label, cfg.provider === "openai_compatible" ? "llm" : cfg.provider);
+if (!/^[A-Z][A-Z0-9_]{2,63}$/.test(String(cfg.apiKeySecret ?? ""))) {
+cfg.apiKeySecret = "ROUTER_LLM_API_KEY";
+}
+if (cfg.jsonMode === null) cfg.jsonMode = cfg.provider === "sarashina";
+if (cfg.sendReasoningEffort === null) cfg.sendReasoningEffort = cfg.provider === "sarashina";
 return cfg;
 }
 
 export async function routeWithLLM(env, { text, context, timeoutMs = 20000 }) {
 const cfg = await readLlmConfig(env, timeoutMs);
-if (cfg.cooldown) return { route: "muse", reason: `${cfg.provider}_cooldown`, provider: cfg.provider };
-if (cfg.provider === "sarashina") return routeWithSarashina(env, { text, context, timeoutMs, cfg });
-return routeWithGemini(env, { text, context, timeoutMs, cfg });
+if (cfg.cooldown) {
+return routerFallback(cfg.label, `${cfg.provider}_cooldown`);
+}
+if (cfg.provider === "gemini") return routeWithGemini(env, { text, context, timeoutMs, cfg });
+if (cfg.provider === "sarashina") {
+return routeWithOpenAICompatible(env, {
+text,
+context,
+timeoutMs,
+cfg,
+provider: "sarashina",
+label: "sarashina",
+baseUrl: "https://api.sarashina.ai/v1",
+apiKey: env.SARASHINA_API_KEY || env.ROUTER_LLM_API_KEY,
+});
+}
+if (cfg.provider === "openai_compatible") {
+return routeWithOpenAICompatible(env, {
+text,
+context,
+timeoutMs,
+cfg,
+provider: "openai_compatible",
+label: cfg.label,
+baseUrl: cfg.baseUrl,
+apiKey: env[cfg.apiKeySecret],
+});
+}
+return routerFallback(cfg.label, "llm_unknown_provider");
 }
 
-// Sarashina（SB Intuitions、OpenAI互換Chat Completions）。
-async function routeWithSarashina(env, { text, context, timeoutMs, cfg }) {
-const provider = "sarashina";
-const fallback = (reason) => ({ route: "muse", reason, provider });
-if (!env.SARASHINA_API_KEY) return fallback("sarashina_not_configured");
-const effort = cfg.thinkingLevel === "minimal" ? "low" : cfg.thinkingLevel;
-for (let attempt = 0; attempt < 2; attempt++) {
+function openAICompatibleUrl(baseUrl) {
 try {
-const res = await fetch("https://api.sarashina.ai/v1/chat/completions", {
-method: "POST",
-signal: AbortSignal.timeout(timeoutMs),
-headers: {
-"content-type": "application/json",
-authorization: `Bearer ${env.SARASHINA_API_KEY}`,
-"user-agent": "muse-line-bridge/1.0",
-},
-body: JSON.stringify({
+const url = new URL(String(baseUrl ?? ""));
+if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null;
+const path = url.pathname.replace(/\/+$/, "");
+url.pathname = path.endsWith("/chat/completions") ? path : `${path}/chat/completions`;
+return url.toString();
+} catch {
+return null;
+}
+}
+
+// OpenAI互換Chat Completions。Sarashinaプリセットと任意プロバイダで共用する。
+async function routeWithOpenAICompatible(
+env,
+{ text, context, timeoutMs, cfg, provider, label, baseUrl, apiKey },
+) {
+const fallback = (reason, detail) => routerFallback(label, reason, detail);
+if (!apiKey) return fallback(`${provider}_not_configured`);
+if (!cfg.model) return fallback(`${provider}_model_not_configured`);
+const url = openAICompatibleUrl(baseUrl);
+if (!url) return fallback(`${provider}_invalid_base_url`);
+const effort = cfg.thinkingLevel === "minimal" ? "low" : cfg.thinkingLevel;
+let retriedBusy = false;
+let strippedOptionalFields = false;
+for (;;) {
+const body = {
 model: cfg.model,
 messages: [
 { role: "system", content: ROUTER_SYSTEM_INSTRUCTION },
 { role: "user", content: routerPrompt(text, context) },
 ],
-reasoning_effort: effort,
-response_format: { type: "json_object" },
-}),
+};
+if (cfg.sendReasoningEffort && !strippedOptionalFields) body.reasoning_effort = effort;
+if (cfg.jsonMode && !strippedOptionalFields) body.response_format = { type: "json_object" };
+try {
+const res = await fetch(url, {
+method: "POST",
+signal: AbortSignal.timeout(timeoutMs),
+headers: {
+"content-type": "application/json",
+authorization: `Bearer ${apiKey}`,
+"user-agent": "muse-line-bridge/1.0",
+},
+body: JSON.stringify(body),
 });
 if (!res.ok) {
-if ((res.status === 503 || res.status === 429) && attempt === 0) {
+if ((res.status === 503 || res.status === 429) && !retriedBusy) {
+retriedBusy = true;
 await new Promise((resolve) => setTimeout(resolve, 1000));
+continue;
+}
+// 互換APIが任意フィールドを受け付けない場合は外して1回だけ再試行する。
+if (
+res.status === 400 &&
+!strippedOptionalFields &&
+(cfg.sendReasoningEffort || cfg.jsonMode)
+) {
+strippedOptionalFields = true;
 continue;
 }
 if (res.status === 503 || res.status === 429) await startLlmCooldown(env, provider);
 const detail = (await res.text().catch(() => "")).slice(0, 300);
-return { ...fallback(`sarashina_http_${res.status}`), detail };
+return fallback(`${provider}_http_${res.status}`, detail);
 }
 const data = await res.json();
-return parseRouterDecision(data?.choices?.[0]?.message?.content, provider);
+return parseRouterDecision(data?.choices?.[0]?.message?.content, label);
 } catch (err) {
 if (err?.name === "TimeoutError" || err?.name === "AbortError") {
 await startLlmCooldown(env, provider);
-return fallback("sarashina_timeout");
+return fallback(`${provider}_timeout`);
 }
-return fallback("sarashina_request_failed");
+return fallback(`${provider}_request_failed`);
 }
 }
-return fallback("sarashina_request_failed");
 }
 
 export async function routeWithGemini(env, { text, context, timeoutMs = 20000, cfg }) {
 const provider = "gemini";
-const fallback = (reason) => ({ route: "muse", reason, provider });
+const fallback = (reason) => routerFallback(provider, reason);
 if (!env.GEMINI_API_KEY) return fallback("gemini_not_configured");
 cfg = cfg ?? (await readLlmConfig(env, timeoutMs));
 const model = cfg.model;
@@ -960,7 +1044,7 @@ return jsonResponse({ error: "invalid_status", status: row.status}, 409);
 const text = withSenderTag(rawText, "muse");
 // PROCESSING -> RESULT_READY の遷移に成功した呼び出しだけが送信する。
 // これにより二重送信を防ぐ（送信成功後に COMPLETED 更新が失敗しても
-// 再送はされず、RESULT_READY のまま残る。毎分Cronの復旧処理で送信される）。
+// 再送はされず、RESULT_READY のまま残る。手動確認で復旧する）。
 const transition = await env.DB
 .prepare(
 `UPDATE requests SET status = 'RESULT_READY', result_text =?, updated_at =?
@@ -1063,7 +1147,7 @@ return jsonResponse({ error: "line_send_failed"}, 502);
 }
 }
 
-// ダッシュボード等からのGemini疎通テスト。LINEへは送信せず、
+// ダッシュボード等からのLLM疎通テスト。LINEへは送信せず、
 // ルーティング判断と応答時間を返すだけ。
 async function handleGeminiTest(request, env) {
 const payload = await request.json().catch(() => null);
@@ -1077,9 +1161,7 @@ text: payload.text,
 context: [],
 timeoutMs: 60000,
 });
-const isError =
-typeof decision.reason === "string" &&
-(decision.reason.startsWith("gemini_") || decision.reason.startsWith("sarashina_"));
+const isError = decision.error === true;
 return jsonResponse({
 ok: !isError,
 provider: decision.provider ?? null,
@@ -1118,7 +1200,10 @@ if (method === "GET" && path === "/api/muse/context") return await handleContext
 if (method === "POST" && path === "/api/muse/result") return await handleResult(request, env, now);
 if (method === "POST" && path === "/api/muse/progress") return await handleProgress(request, env, now);
 if (method === "POST" && path === "/api/muse/notify") return await handleNotify(request, env, now);
-if (method === "POST" && path === "/api/muse/gemini-test") return await handleGeminiTest(request, env);
+if (
+method === "POST" &&
+(path === "/api/muse/gemini-test" || path === "/api/muse/llm-test")
+) return await handleGeminiTest(request, env);
 }
 return jsonResponse({ error: "not_found"}, 404);
 } catch (err) {

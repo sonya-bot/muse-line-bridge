@@ -9,13 +9,18 @@ compatibility_date = "2026-12-15" # デプロイ時点の推奨値に合わせ�
 [vars]
 # gemini: 振り分けLLMが判定（通常運用）。muse_only: 全件Claudeへ転送（動作確認用）
 ROUTING_MODE = "gemini"
-# 振り分けLLMの既定プロバイダ（gemini / sarashina）。
+# 振り分けLLMの既定プロバイダ（gemini / sarashina / openai_compatible）。
 # D1 config の llm_provider があればそちらが優先され、再デプロイなしで切り替わる。
 LLM_PROVIDER = "gemini"
 # LINE専用Geminiのモデル名。公式ドキュメントで確認して設定する。
 GEMINI_MODEL = "gemini-flash-latest"
 # Sarashinaのモデル名（使う場合）。
 SARASHINA_MODEL = "sarashina3.2-mini-thinking"
+# 任意のOpenAI互換APIを使う場合の既定値。D1 configでも上書きできる。
+# LLM_BASE_URL = "https://api.example.com/v1"
+# LLM_MODEL = "your-model"
+# LLM_LABEL = "my-llm"
+# LLM_API_KEY_SECRET = "MY_LLM_API_KEY"
 
 [[d1_databases]]
 binding = "DB"
@@ -29,6 +34,7 @@ database_id = "YOUR_D1_DATABASE_ID" # `wrangler d1 create` の出力値
 # MUSE_API_SECRET Muse <-> Workers 間の Bearer 認証用シークレット
 # GEMINI_API_KEY LINE専用Gemini APIキー（geminiモードで必要）
 # SARASHINA_API_KEY Sarashina APIキー（Sarashinaを使う場合のみ）
+# ROUTER_LLM_API_KEY / 任意名 任意のOpenAI互換LLM用APIキー
 
 # 毎分Cron: RESULT_READYの復旧送信と、返信が遅い依頼への「対応中」通知
 [triggers]

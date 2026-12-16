@@ -189,6 +189,7 @@ let env;
 let fetchCalls;
 let geminiResponder;
 let sarashinaResponder;
+let openAIResponder;
 let lineResponder;
 const realFetch = globalThis.fetch;
 
@@ -209,6 +210,7 @@ beforeEach(() => {
   fetchCalls = [];
   geminiResponder = null;
   sarashinaResponder = null;
+  openAIResponder = null;
   lineResponder = null;
   globalThis.fetch = async (url, init = {}) => {
     fetchCalls.push({ url: String(url), init });
@@ -218,6 +220,10 @@ beforeEach(() => {
     }
     if (String(url).includes("api.sarashina.ai")) {
       if (sarashinaResponder) return sarashinaResponder();
+      return new Response("{}", { status: 500 });
+    }
+    if (String(url).includes("llm.example.com")) {
+      if (openAIResponder) return openAIResponder(String(url), init);
       return new Response("{}", { status: 500 });
     }
     if (String(url).includes("api.line.me") && lineResponder) {
@@ -384,6 +390,74 @@ test("sarashinaモード: direct判定で即返信し、履歴にもsarashinaと
   assert.ok(reply);
   assert.equal(JSON.parse(reply.init.body).messages[0].text, "やあ！\n\n(sarashina)");
   assert.equal(env.DB.messages.filter((m) => m.sender_type === "sarashina").length, 1);
+});
+
+test("openai_compatible: 任意の互換APIを設定だけで追加できる", async () => {
+  env = makeEnv({
+    ROUTING_MODE: "gemini",
+    LLM_PROVIDER: "openai_compatible",
+    LLM_BASE_URL: "https://llm.example.com/v1",
+    LLM_MODEL: "custom-model",
+    LLM_LABEL: "my-llm",
+    LLM_API_KEY_SECRET: "MY_LLM_API_KEY",
+    MY_LLM_API_KEY: "test-router-key",
+  });
+  openAIResponder = () =>
+    new Response(
+      JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({ route: "direct", reply: "やあ！" }) } }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  const res = await postWebhook([lineEvent()]);
+  assert.equal(res.status, 200);
+  assert.equal(env.DB.requests.length, 0);
+  const call = fetchCalls.find((c) => c.url === "https://llm.example.com/v1/chat/completions");
+  assert.ok(call);
+  assert.equal(JSON.parse(call.init.body).model, "custom-model");
+  assert.equal(env.DB.messages.filter((m) => m.sender_type === "my-llm").length, 1);
+  const reply = fetchCalls.find((c) => c.url.endsWith("/message/reply"));
+  assert.equal(JSON.parse(reply.init.body).messages[0].text, "やあ！\n\n(my-llm)");
+});
+
+test("openai_compatible: 任意フィールドを400で拒否されたら外して再試行する", async () => {
+  env = makeEnv({
+    ROUTING_MODE: "gemini",
+    LLM_PROVIDER: "openai_compatible",
+    LLM_BASE_URL: "https://llm.example.com/v1/chat/completions",
+    LLM_MODEL: "custom-model",
+    LLM_JSON_MODE: "1",
+    LLM_SEND_REASONING_EFFORT: "1",
+    ROUTER_LLM_API_KEY: "test-router-key",
+  });
+  let calls = 0;
+  openAIResponder = () => {
+    calls++;
+    if (calls === 1) return new Response("unsupported field", { status: 400 });
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({ route: "direct", reply: "OK" }) } }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+  await postWebhook([lineEvent()]);
+  assert.equal(calls, 2);
+  const bodies = fetchCalls
+    .filter((c) => c.url.includes("llm.example.com"))
+    .map((c) => JSON.parse(c.init.body));
+  assert.ok(bodies[0].response_format);
+  assert.equal(bodies[1].response_format, undefined);
+  assert.equal(bodies[1].reasoning_effort, undefined);
+  assert.equal(env.DB.requests.length, 0);
+});
+
+test("未知のプロバイダはGeminiへ黙って倒さずMuseへフォールバックする", async () => {
+  env = makeEnv({ ROUTING_MODE: "gemini", LLM_PROVIDER: "unknown-provider" });
+  await postWebhook([lineEvent()]);
+  assert.equal(env.DB.requests.length, 1);
+  assert.equal(env.DB.requests[0].progress, "llm_unknown_provider");
+  assert.equal(fetchCalls.length, 0);
 });
 
 test("geminiモード: muse判定でPENDING登録される", async () => {

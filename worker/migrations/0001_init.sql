@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS messages (
   session_id       TEXT,                 -- 個人専用のため LINEユーザーID を使う
   line_user_id     TEXT,
   direction        TEXT NOT NULL CHECK (direction IN ('inbound', 'outbound')),
-  sender_type      TEXT NOT NULL CHECK (sender_type IN ('user', 'gemini', 'muse', 'system')),
+  sender_type      TEXT NOT NULL, -- user / muse / system / 振り分けLLMのラベル
   message_type     TEXT NOT NULL DEFAULT 'text',
   body             TEXT,
   route            TEXT,                 -- direct / muse / notify など

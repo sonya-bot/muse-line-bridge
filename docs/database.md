@@ -1,6 +1,6 @@
 # データベース設計（Cloudflare D1）
 
-マイグレーション: `worker/migrations/0001_init.sql` 〜 `0004_sarashina_sender.sql`
+マイグレーション: `worker/migrations/0001_init.sql` 〜 `0005_llm_sender_label.sql`
 時刻はすべてUnix epochミリ秒（INTEGER）。
 
 ## messages（LINE会話履歴）
@@ -13,7 +13,7 @@
 | session_id | TEXT | 個人専用のためLINEユーザーID |
 | line_user_id | TEXT | 送受信相手 |
 | direction | TEXT | inbound / outbound |
-| sender_type | TEXT | user / gemini / sarashina / muse / system |
+| sender_type | TEXT | user / muse / system / 振り分けLLMのラベル（gemini、sarashina、任意ラベル） |
 | message_type | TEXT | 既定 text（将来 image/audio/file） |
 | body | TEXT | 本文 |
 | route | TEXT | direct / muse / notify |
@@ -52,11 +52,13 @@
 | key | TEXT PK | 設定キー |
 | value | TEXT | 設定値 |
 
-主なキー: `llm_provider`（gemini / sarashina）、`llm_model`、
-`gemini_model`（旧キー）、`gemini_thinking_level`
-（minimal / low / medium / high）、
-`gemini_cooldown_until` / `sarashina_cooldown_until`
-（サーキットブレーカーの解除時刻）。
+主なキー: `llm_provider`（gemini / sarashina / openai_compatible）、
+`llm_model`、`llm_base_url`、`llm_label`、`llm_api_key_secret`、
+`llm_json_mode`、`llm_send_reasoning_effort`、`llm_thinking_level`
+（minimal / low / medium / high）、`gemini_model` /
+`gemini_thinking_level`（旧キー）、
+`<provider>_cooldown_until`（サーキットブレーカーの解除時刻）。
+詳細は [llm-providers.md](llm-providers.md)。
 Workerがメッセージごとに読むため、再デプロイなしで切り替わる。
 ダッシュボード（[dashboard.md](dashboard.md)）から変更する想定。
 
