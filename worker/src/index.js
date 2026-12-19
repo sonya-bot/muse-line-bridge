@@ -143,8 +143,8 @@ await db
 .prepare(
 `INSERT INTO messages
 (id, webhook_event_id, line_message_id, session_id, line_user_id,
-direction, sender_type, message_type, body, route, request_id, created_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+direction, sender_type, message_type, body, route, channel, request_id, created_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 )
 .bind(
 msg.id,
@@ -157,6 +157,7 @@ msg.senderType,
 msg.messageType?? "text",
 msg.body?? null,
 msg.route?? null,
+msg.channel?? (msg.senderType === "user" ? null : msg.senderType === "system" ? "muse" : msg.senderType),
 msg.requestId?? null,
 msg.createdAt,
 )
@@ -186,23 +187,51 @@ req.routeReason?? null,
 .run();
 }
 
-async function recentMessages(db, limit, sessionId = null) {
-const stmt = sessionId
-? db
-.prepare(
-`SELECT id, direction, sender_type, message_type, body, route, created_at
-FROM messages WHERE session_id =?
-ORDER BY created_at DESC LIMIT?`,
-)
-.bind(sessionId, limit)
-: db
-.prepare(
-`SELECT id, direction, sender_type, message_type, body, route, created_at
-FROM messages ORDER BY created_at DESC LIMIT?`,
-)
-.bind(limit);
-const { results} = await stmt.all();
+async function recentMessages(db, limit, sessionId = null, channel = null) {
+let sql = `SELECT id, direction, sender_type, message_type, body, route, channel, created_at
+FROM messages`;
+const binds = [];
+const where = [];
+if (sessionId) {
+where.push("session_id =?");
+binds.push(sessionId);
+}
+if (channel) {
+where.push("channel =?");
+binds.push(channel);
+}
+if (where.length) sql += ` WHERE ${where.join(" AND ")}`;
+sql += " ORDER BY created_at DESC LIMIT?";
+binds.push(limit);
+const { results} = await db.prepare(sql).bind(...binds).all();
 return (results?? []).slice().reverse();
+}
+
+async function latestOutboundChannel(db, sessionId) {
+try {
+const row = await db
+.prepare(
+`SELECT channel FROM messages
+WHERE session_id =? AND direction = 'outbound' AND channel IS NOT NULL
+ORDER BY created_at DESC LIMIT 1`,
+)
+.bind(sessionId)
+.first();
+return row?.channel ?? null;
+} catch {
+return null;
+}
+}
+
+async function assignMessageChannel(db, messageId, channel) {
+try {
+await db
+.prepare("UPDATE messages SET channel =? WHERE id =?")
+.bind(channel, messageId)
+.run();
+} catch {
+// 旧DB（channel列なし）でも処理自体は止めない
+}
 }
 
 function isUniqueConstraintError(err) {
@@ -276,6 +305,7 @@ const ROUTER_SYSTEM_INSTRUCTION = `# 役割
 - 最新のユーザーメッセージだけでなく、提供された直近の会話履歴、指示対象、過去の応答、進行中のタスクとの関係を考慮して判断する。
 - 個人情報の取得や外部操作が必要か判断できない場合は、Museへの転送を優先する。
 - 一般的な質問における軽微な曖昧さについては、直接回答または確認質問によって対応する。
+- ただし、個人の予定・タスク・締切・進捗など現在状態の確認は例外である。「今日やることは」のように質問形式でなくても現在状態の確認として扱い、情報が手元にないことを理由にユーザーへ聞き返してdirectにせず、必ずroute=museとする。
 
 # 2. 直接回答する条件（route=direct）
 
@@ -364,6 +394,10 @@ const ROUTER_SYSTEM_INSTRUCTION = `# 役割
 
 予定、タスク、締切、進捗などについて現在の状態を質問された場合は、直近の会話履歴に関連情報が存在していても、それを最新情報として回答せずMuseに委任する。
 
+たとえば「今日やることは」「残っているタスクは」「明日の予定は」は、朝の通知や過去の回答に一覧が含まれていても、抽出・要約・言い換えをして直接答えず、必ずMuseに委任する。現在状態は、通知後に完了・変更されている可能性がある。
+
+「めも」「覚えておいて」「記録して」など、情報を保存・記録する依頼は、内容が短くてもMuseに委任する。直接回答で「メモしました」「承りました」など、保存したかのように答えてはならない。
+
 ユーザーが取得済みの情報の加工のみを要求している場合は、情報を再取得する必要はない。
 
 # 5. 意図と実行の区別
@@ -378,6 +412,8 @@ const ROUTER_SYSTEM_INSTRUCTION = `# 役割
 - 「このコードを実行して結果を確認して」→ muse
 - 「リマインダー機能の仕組みを教えて」→ direct
 - 「明日の朝にリマインドして」→ muse
+- 「今日やることは」→ muse（個人のタスクの現在状態確認）
+- 「めも 明日タオルを持っていく」→ muse（保存・記録の依頼）
 
 直接回答する場合、実行していない外部操作、調査、保存、記録、更新などを完了したと主張してはならない。
 
@@ -431,7 +467,7 @@ Museへの転送は、外部操作の承認、権限の付与、処理の成功�
 1. ユーザーの要求と指示対象を特定する。
 2. 直近の会話コンテキストを確認する。
 3. Museへの明示的な委任要求があるか確認する。
-4. 個人の記憶、最新情報、外部サービス、実行環境、タスク管理が必要か確認する。
+4. 個人の記憶、予定・タスク・締切・進捗の現在状態、情報の保存・記録、最新情報、外部サービス、実行環境、タスク管理が必要か確認する。該当すれば、直近会話に情報がある場合や、手元に情報がなく聞き返せそうな場合でもroute=museとする。
 5. Museが担当している既存の作業との関連性を確認する。
 6. 現在の入力と利用可能な情報だけで正確に回答できるか判断する。
 7. Muse固有の機能が必要な場合はroute=muse、それ以外はroute=directとする。
@@ -511,13 +547,18 @@ return fallback(`${provider}_parse_failed`);
 }
 }
 
-function routerPrompt(text, context) {
+function routerPrompt(text, context, lastChannel = null) {
+// 片方向分離: 振り分けLLMへ渡すのは自チャンネルの会話だけ。
+// Museや他LLMの回答・通知本文は渡さない（呼び出し側で絞り込み済み）。
+// 直前の担当だけは本文なしのメタデータとして渡し、Museの作業直後の
+// 「続けて」等を横取りしない判断材料にする。
 const history = (context ?? [])
 .map((m) => `${m.sender_type === "user" ? "ユーザー" : "AI"}: ${m.body ?? ""}`)
 .join("\n");
+const meta = lastChannel ? `直前の担当: ${lastChannel}\n\n` : "";
 return history
-? `直近の会話:\n${history}\n\nユーザーの新しいメッセージ:\n${text}`
-: `ユーザーのメッセージ:\n${text}`;
+? `${meta}直近の会話（あなたの担当分のみ）:\n${history}\n\nユーザーの新しいメッセージ:\n${text}`
+: `${meta}ユーザーのメッセージ:\n${text}`;
 }
 
 // 設定（プロバイダ・モデル・推論の長さ・クールダウン）をconfigから読む。
@@ -581,16 +622,17 @@ if (cfg.sendReasoningEffort === null) cfg.sendReasoningEffort = cfg.provider ===
 return cfg;
 }
 
-export async function routeWithLLM(env, { text, context, timeoutMs = 20000 }) {
+export async function routeWithLLM(env, { text, context, lastChannel = null, timeoutMs = 20000 }) {
 const cfg = await readLlmConfig(env, timeoutMs);
 if (cfg.cooldown) {
 return routerFallback(cfg.label, `${cfg.provider}_cooldown`);
 }
-if (cfg.provider === "gemini") return routeWithGemini(env, { text, context, timeoutMs, cfg });
+if (cfg.provider === "gemini") return routeWithGemini(env, { text, context, lastChannel, timeoutMs, cfg });
 if (cfg.provider === "sarashina") {
 return routeWithOpenAICompatible(env, {
 text,
 context,
+lastChannel,
 timeoutMs,
 cfg,
 provider: "sarashina",
@@ -603,6 +645,7 @@ if (cfg.provider === "openai_compatible") {
 return routeWithOpenAICompatible(env, {
 text,
 context,
+lastChannel,
 timeoutMs,
 cfg,
 provider: "openai_compatible",
@@ -629,7 +672,7 @@ return null;
 // OpenAI互換Chat Completions。Sarashinaプリセットと任意プロバイダで共用する。
 async function routeWithOpenAICompatible(
 env,
-{ text, context, timeoutMs, cfg, provider, label, baseUrl, apiKey },
+{ text, context, lastChannel, timeoutMs, cfg, provider, label, baseUrl, apiKey },
 ) {
 const fallback = (reason, detail) => routerFallback(label, reason, detail);
 if (!apiKey) return fallback(`${provider}_not_configured`);
@@ -644,7 +687,7 @@ const body = {
 model: cfg.model,
 messages: [
 { role: "system", content: ROUTER_SYSTEM_INSTRUCTION },
-{ role: "user", content: routerPrompt(text, context) },
+{ role: "user", content: routerPrompt(text, context, lastChannel) },
 ],
 };
 if (cfg.sendReasoningEffort && !strippedOptionalFields) body.reasoning_effort = effort;
@@ -691,14 +734,14 @@ return fallback(`${provider}_request_failed`);
 }
 }
 
-export async function routeWithGemini(env, { text, context, timeoutMs = 20000, cfg }) {
+export async function routeWithGemini(env, { text, context, lastChannel = null, timeoutMs = 20000, cfg }) {
 const provider = "gemini";
 const fallback = (reason) => routerFallback(provider, reason);
 if (!env.GEMINI_API_KEY) return fallback("gemini_not_configured");
 cfg = cfg ?? (await readLlmConfig(env, timeoutMs));
 const model = cfg.model;
 const thinkingLevel = cfg.thinkingLevel;
-const prompt = routerPrompt(text, context);
+const prompt = routerPrompt(text, context, lastChannel);
 let data;
 // 503/429（モデル混雑・レート制限）は1秒待って1回だけ再試行する。
 // タイムアウトは再試行せずMuseへ回す（既に20秒待っているため）。
@@ -826,8 +869,12 @@ const mode = env.ROUTING_MODE || "muse_only";
 let decision = { route: "muse", reason: "muse_only_mode"};
 if (mode === "gemini") {
 // 単語一致では振り分けず、文脈を含めてLLMに判断させる。
-const context = await recentMessages(env.DB, ROUTER_CONTEXT_MESSAGES, sessionId);
-decision = await routeWithLLM(env, { text, context});
+// 文脈は担当LLM自身のチャンネルだけ（Muse→LLMの混流を防ぐ片方向分離）。
+const cfg = await readLlmConfig(env, 20000);
+const channel = cfg.provider === "sarashina" ? "sarashina" : cfg.label;
+const context = await recentMessages(env.DB, ROUTER_CONTEXT_MESSAGES, sessionId, channel);
+const lastChannel = await latestOutboundChannel(env.DB, sessionId);
+decision = await routeWithLLM(env, { text, context, lastChannel});
 }
 
 if (decision.route === "direct") {
@@ -846,6 +893,7 @@ safeLog("webhook_direct_reply_failed_fallback", { route: "muse"});
 decision = { route: "muse", reason: "direct_reply_send_failed" };
 }
 if (decision.route === "direct") {
+await assignMessageChannel(env.DB, messageId, decision.provider ?? "gemini");
 try {
 await insertMessage(env.DB, {
 id: crypto.randomUUID(),
@@ -856,6 +904,7 @@ senderType: decision.provider ?? "gemini",
 messageType: "text",
 body: taggedReply,
 route: "direct",
+channel: decision.provider ?? "gemini",
 createdAt: now,
 });
 } catch {
@@ -867,6 +916,7 @@ continue;
 }
 }
 
+await assignMessageChannel(env.DB, messageId, "muse");
 if (typeof decision.reason === "string" && decision.reason.endsWith("_timeout")) {
 // Geminiがタイムアウトした旨を通知してからMuseへ回す。
 // Reply TokenはMuseの最終回答用に温存し、通知はPushで送る。
@@ -995,6 +1045,7 @@ created_at: candidate.created_at,
 context: context.map((m) => ({
 direction: m.direction,
 sender_type: m.sender_type,
+channel: m.channel ?? null,
 body: m.body,
 created_at: m.created_at,
 })),
@@ -1014,6 +1065,7 @@ return jsonResponse({
 messages: messages.map((m) => ({
 direction: m.direction,
 sender_type: m.sender_type,
+channel: m.channel ?? null,
 message_type: m.message_type,
 body: m.body,
 route: m.route,

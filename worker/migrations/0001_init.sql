@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS messages (
   message_type     TEXT NOT NULL DEFAULT 'text',
   body             TEXT,
   route            TEXT,                 -- direct / muse / notify など
+  channel          TEXT,                 -- 担当: muse / 振り分けLLMのラベル
   request_id       TEXT,                 -- 対応する requests.id（あれば）
   created_at       INTEGER NOT NULL
 );
@@ -22,6 +23,8 @@ CREATE INDEX IF NOT EXISTS idx_messages_session_created
   ON messages (session_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_created
   ON messages (created_at);
+CREATE INDEX IF NOT EXISTS idx_messages_session_channel_created
+  ON messages (session_id, channel, created_at);
 
 -- Muse への処理依頼
 CREATE TABLE IF NOT EXISTS requests (

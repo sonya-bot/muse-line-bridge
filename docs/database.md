@@ -1,6 +1,6 @@
 # データベース設計（Cloudflare D1）
 
-マイグレーション: `worker/migrations/0001_init.sql` 〜 `0005_llm_sender_label.sql`
+マイグレーション: `worker/migrations/0001_init.sql` 〜 `0006_message_channel.sql`
 時刻はすべてUnix epochミリ秒（INTEGER）。
 
 ## messages（LINE会話履歴）
@@ -17,10 +17,11 @@
 | message_type | TEXT | 既定 text（将来 image/audio/file） |
 | body | TEXT | 本文 |
 | route | TEXT | direct / muse / notify |
+| channel | TEXT | 担当チャンネル: muse / 振り分けLLMのラベル。片方向分離に使う |
 | request_id | TEXT | 対応する requests.id |
 | created_at | INTEGER | 送受信日時 |
 
-インデックス: `(session_id, created_at)`, `(created_at)`
+インデックス: `(session_id, created_at)`, `(created_at)`, `(session_id, channel, created_at)`
 
 ## requests（Museへの処理依頼）
 
@@ -41,29 +42,11 @@
 | locked_until | INTEGER | ロック期限。過ぎたら再claim可 |
 | error | TEXT | エラー分類のみ（本文・トークン禁止） |
 | created_at / updated_at | INTEGER | 作成・更新日時 |
-| slow_notice_sent_at | INTEGER | 「対応中」通知の送信日時 |
 
 インデックス: `(status, created_at)`（claimの順序取得用）
 
-## config（実行時設定）
-
-| カラム | 型 | 説明 |
-|---|---|---|
-| key | TEXT PK | 設定キー |
-| value | TEXT | 設定値 |
-
-主なキー: `llm_provider`（gemini / sarashina / openai_compatible）、
-`llm_model`、`llm_base_url`、`llm_label`、`llm_api_key_secret`、
-`llm_json_mode`、`llm_send_reasoning_effort`、`llm_thinking_level`
-（minimal / low / medium / high）、`gemini_model` /
-`gemini_thinking_level`（旧キー）、
-`<provider>_cooldown_until`（サーキットブレーカーの解除時刻）。
-詳細は [llm-providers.md](llm-providers.md)。
-Workerがメッセージごとに読むため、再デプロイなしで切り替わる。
-ダッシュボード（[dashboard.md](dashboard.md)）から変更する想定。
-
 ## 備考
 
-- 無料送信通数の残量管理は未実装。
+- 無料送信通数の残量管理は未実装（STATUS.mdの残課題）。
   Push送信回数は messages の route と requests の状態から概算可能
 - 保存期間・削除方法は運用開始前に決定する

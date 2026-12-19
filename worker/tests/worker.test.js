@@ -66,6 +66,11 @@ class FakeD1 {
     return { meta: { changes: 1 } };
   }
   _run(sql, args) {
+    if (sql.startsWith("UPDATE messages SET channel")) {
+      const row = this.messages.find((m) => m.id === args[1]);
+      if (row) row.channel = args[0];
+      return { meta: { changes: row ? 1 : 0 } };
+    }
     if (sql.startsWith("INSERT INTO messages")) return this._insert(this.messages, sql, args);
     if (sql.startsWith("INSERT INTO requests")) return this._insert(this.requests, sql, args);
     if (sql.includes("SET status = 'FAILED', error = 'max_attempts_exceeded'")) {
@@ -167,13 +172,19 @@ class FakeD1 {
     }
     if (sql.includes("FROM messages")) {
       let rows = [...this.messages];
-      let limit;
-      if (sql.includes("WHERE session_id = ?")) {
-        rows = rows.filter((m) => m.session_id === args[0]);
-        limit = args[1];
-      } else {
-        limit = args[0];
+      let argIdx = 0;
+      if (sql.includes("session_id = ?")) {
+        const sessionId = args[argIdx++];
+        rows = rows.filter((m) => m.session_id === sessionId);
       }
+      if (sql.includes("channel = ?")) {
+        const channel = args[argIdx++];
+        rows = rows.filter((m) => m.channel === channel);
+      }
+      if (sql.includes("direction = 'outbound'")) {
+        rows = rows.filter((m) => m.direction === "outbound" && m.channel != null);
+      }
+      const limit = sql.includes("LIMIT 1") ? 1 : args[argIdx];
       rows.sort((a, b) => b.created_at - a.created_at);
       return { results: rows.slice(0, limit) };
     }
@@ -458,6 +469,41 @@ test("未知のプロバイダはGeminiへ黙って倒さずMuseへフォール�
   assert.equal(env.DB.requests.length, 1);
   assert.equal(env.DB.requests[0].progress, "llm_unknown_provider");
   assert.equal(fetchCalls.length, 0);
+});
+
+test("片方向分離: 振り分けLLMには自チャンネルだけ、Museには全履歴が渡る", async () => {
+  env = makeEnv({ ROUTING_MODE: "gemini", GEMINI_API_KEY: "test-gemini-key" });
+  const seed = [
+    ["m1", "inbound", "user", "muse", "Muse宛ての質問", NOW - 5000],
+    ["m2", "outbound", "muse", "muse", "秘密のタスクA", NOW - 4000],
+    ["g1", "outbound", "gemini", "gemini", "Geminiだけの回答", NOW - 3000],
+    ["u1", "inbound", "user", "gemini", "Gemini宛ての質問", NOW - 2500],
+    ["u2", "inbound", "user", "gemini", "続きを教えて", NOW - 2000],
+    ["g2", "outbound", "gemini", "gemini", "Geminiの続き回答", NOW - 1000],
+  ];
+  for (const [id, direction, sender_type, channel, body, created_at] of seed) {
+    env.DB.messages.push({ id, session_id: "Uallowed", direction, sender_type, channel, body, created_at });
+  }
+  geminiResponder = geminiJson({ route: "muse", reason: "個人の予定" });
+  await postWebhook([lineEvent({ message: { id: "msg-2", type: "text", text: "今日やることは" } })]);
+  const call = fetchCalls.find((c) => c.url.includes("generativelanguage.googleapis.com"));
+  assert.ok(call);
+  const body = JSON.parse(call.init.body);
+  const prompt = body.contents[0].parts[0].text;
+  assert.equal(prompt.includes("秘密のタスクA"), false);
+  assert.equal(prompt.includes("Muse宛ての質問"), false);
+  assert.match(prompt, /Geminiだけの回答/);
+  assert.match(prompt, /直前の担当: gemini/);
+  assert.match(body.systemInstruction.parts[0].text, /今日やることは/);
+  // Muse転送された発言はmuseチャンネルに紐づく
+  const inbound = env.DB.messages.find((m) => m.body === "今日やることは");
+  assert.equal(inbound.channel, "muse");
+  // Museのclaim文脈にはGeminiの回答も含まれる（Sarashina→Museは許可）
+  const claimRes = await handleRequest(museRequest("/api/muse/claim"), env, NOW);
+  const claim = await claimRes.json();
+  const bodies = claim.request.context.map((m) => m.body).join("\n");
+  assert.match(bodies, /秘密のタスクA/);
+  assert.match(bodies, /Geminiだけの回答/);
 });
 
 test("geminiモード: muse判定でPENDING登録される", async () => {

@@ -12,9 +12,9 @@
 flowchart TD
     U[ユーザー] <-->|会話| L[LINE公式アカウント]
     L <-->|Messaging API| W[Cloudflare Workers]
-    W <-->|推論リクエスト| G1[振り分けLLM（追加・切り替え可）]
+    W <-->|推論リクエスト| G1[Gemini API ① LINE専用]
     G1 --> R{Museへの処理依頼が必要か}
-    R -->|不要| A[振り分けLLMによる直接回答]
+    R -->|不要| A[Geminiによる直接回答]
     A --> W
     R -->|必要| Q[処理依頼の登録]
     Q --> D[(Cloudflare D1)]
@@ -23,7 +23,7 @@ flowchart TD
     H <--> M[Muse メインエージェント]
     M <--> S[SOUL.md]
     M <--> MEM[MEMORY.md]
-    M <--> G2[既存の補助LLM]
+    M <--> G2[Gemini API ② 既存]
     M <--> T[外部サービス・ツール]
     M <--> F[ファイル・実行環境]
     M <--> J[タスク管理]
@@ -37,36 +37,32 @@ flowchart TD
 
 - ユーザーからのメッセージ受信、AIからの回答表示
 - Museからの自発的な通知
-- 将来的な画像・音声・ファイルの送受信
+- 将来的な画像・音声・ファイルの送受信（Phase 6）
 
 ### Cloudflare Workers（`worker/src/index.js`）
 
 - LINE Webhook受信・署名検証（HMAC-SHA256 / base64 / タイミングセーフ比較）
 - LINEユーザーIDによるアクセス制御（許可ID未設定時は503で安全側に倒す）
-- 振り分けLLMアダプタの呼び出しと応答スキーマ検証
+- Gemini API ①の呼び出しとStructured Outputのスキーマ検証
 - 会話履歴の管理、Museへの処理依頼の登録・取得API提供
 - Museからの処理結果受信、LINEへの回答送信（Reply優先、期限切れはPush）
 - 重複処理防止、状態管理、長文分割
 - Workers自体はAIとしての意思決定を行わない
 
-### 振り分けLLM（追加・切り替え可）
+### Gemini API ①（LINE専用・新規発行予定）
 
 - 一次対応とルーティング: `{route:"direct",reply}` か `{route:"muse",reason}`
 - 判断失敗・曖昧な場合はMuseへフォールバック
 - 明示的なMuse希望も含め、単語一致ではなくLLMが文脈で振り分けを判断する
-- 渡すのは新しいメッセージと直近10件のLINE会話のみ。長期記憶全体は渡さないが、
-  直近会話に個人情報が含まれる場合があるため、利用条件の確認が必要
-- 組み込みはGemini / Sarashina。任意のOpenAI互換APIは設定だけで追加でき、
-  独自APIはアダプタ追加で対応する（[docs/llm-providers.md](docs/llm-providers.md)）
-- 有効なプロバイダ・モデル等はD1 `config` で切り替わり、再デプロイ不要
+- 個人情報・長期記憶は渡さない（直近のLINE会話履歴のみ）
 - プロンプト正本は `prompts/line-router.md`
 
 ### Muse（既存メインエージェント）
 
 - Hookのwakeで起動したワーカーが、認証付きAPIで処理依頼をclaimし、
   独立して処理方法を判断して最終回答をresult APIへ返却する
-- SOUL.md / MEMORY.md / 既存ツール / 補助LLMの利用はClaude自身が判断
-- 最終回答は振り分けLLMで再生成しない（機械的な分割整形のみWorkerが行う）
+- SOUL.md / MEMORY.md / 既存ツール / Gemini API ②の利用はClaude自身が判断
+- 最終回答はGemini ①で再生成しない（機械的な分割整形のみWorkerが行う）
 
 ### 起動方式（Hookポーリング）
 
@@ -81,10 +77,10 @@ Hookスクリプトには秘密情報を渡せないため、pendingは無認証
 
 ## ルーティングモード
 
-| モード | 動作 |
-|---|---|
-| `muse_only` | 全メッセージをMuseへ転送（動作確認用） |
-| `gemini` | 振り分けLLMが判定し、directは即返信（通常運用） |
+| モード | 動作 | フェーズ |
+|---|---|---|
+| `muse_only`（既定） | 全メッセージをMuseへ転送 | Phase 2 |
+| `gemini` | Gemini ①が振り分け、directは即返信 | Phase 3 |
 
 `worker/wrangler.toml` の `ROUTING_MODE` で切り替える。
 
@@ -95,7 +91,7 @@ PENDING -> PROCESSING -> RESULT_READY -> COMPLETED
               |  ^            |
               |  |            +-> FAILED（LINE送信失敗）
               +--+ ロック期限切れで再claim（試行上限3回、超過でFAILED）
-CANCELLED（取消用に予約）
+CANCELLED（将来の取消用に予約）
 ```
 
 - claimは条件付きUPDATEで排他を担保し、created_at順に取得する
@@ -107,12 +103,8 @@ CANCELLED（取消用に予約）
 ## 会話履歴と記憶
 
 - LINE会話履歴の正本はD1（`messages` テーブル）
+- 文脈は片方向分離: 振り分けLLMには自チャンネル（`messages.channel`）の
+  会話だけを渡し、Museには全チャンネルを渡す
 - 長期記憶の正本は既存のMEMORY.md等。LINE側へ全体を複製しない
 - LINE会話が自動で全て長期記憶に入る構成にはせず、既存の記憶管理方針を維持
-- Web版とLINE間の共有は、Museが長期記憶へ書いた分だけ
-
-## 状況ダッシュボード（Muse Space）
-
-稼働状態・振り分け履歴・LLM設定・LINE送信を Muse の Space で扱える。
-Space自体はリポジトリに含まれず、Museに依頼して環境に合わせて作る。
-詳細は [docs/dashboard.md](docs/dashboard.md) を参照。
+- Web版とLINE間の共有範囲は実環境で未確認（[STATUS.md](STATUS.md) 参照）
